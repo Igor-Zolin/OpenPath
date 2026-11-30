@@ -3,7 +3,7 @@ param(
     [ValidateSet("win-x64", "win-arm64")]
     [string]$RuntimeIdentifier = "win-x64",
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
-    [string]$Version = "1.7.5"
+    [string]$Version = "1.8.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,7 +16,7 @@ if (-not $publishDir.StartsWith($distRoot + [IO.Path]::DirectorySeparatorChar, [
     throw "WinUI publish directory is outside dist: $publishDir"
 }
 
-$project = Join-Path $PSScriptRoot "src\SshEnv.WinUI\SshEnv.WinUI.csproj"
+$project = Join-Path $PSScriptRoot "src\OpenPath.WinUI\OpenPath.WinUI.csproj"
 $bundleDirectory = Join-Path $distRoot ".dependencies-$RuntimeIdentifier"
 $executablePath = Join-Path $distRoot "OpenPath-$RuntimeIdentifier.exe"
 $platform = if ($RuntimeIdentifier -eq "win-arm64") { "ARM64" } else { "x64" }

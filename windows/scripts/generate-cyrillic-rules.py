@@ -37,7 +37,7 @@ def main():
         patterns.append(r"(?i)(^|\.)xn--" + prefix + delta + r"[a-z0-9]*(\.|$)")
     rules = [{"domain_suffix": ["ru", "su", "moscow", "tatar", "yandex", "xn--p1ai"],
               "domain_regex": patterns}]
-    target = Path(__file__).resolve().parents[1] / "src/SshEnv.Core/ExclusionData/cyrillic-domains.json"
+    target = Path(__file__).resolve().parents[1] / "src/OpenPath.Core/ExclusionData/cyrillic-domains.json"
     target.write_text(json.dumps({"version": 1, "rules": rules}, indent=2) + "\n", encoding="utf-8")
 
 

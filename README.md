@@ -1,6 +1,6 @@
 # OpenPath
 
-OpenPath is a Windows desktop app for SSH and sing-box connections, built with WinUI 3. Download the portable EXE or the per-user installer from [GitHub Releases](https://github.com/Igor-Zolin/OpenPath/releases). The [Linux app](linux/README.md) is a separate Avalonia project.
+OpenPath is a Windows desktop app for SSH and sing-box connections, built with WinUI 3. Download the portable EXE or the per-user installer from [GitHub Releases](https://github.com/Igor-Zolin/OpenPath/releases).
 
 ## Feasibility
 
@@ -15,7 +15,7 @@ The first layer is safe and simple. The second layer requires administrator priv
 
 - Desktop app: .NET 10 with WinUI 3.
 - CLI companion: diagnostics, dependency management, and headless connections.
-- Shared networking logic: `SshEnv.Core`.
+- Shared networking logic: `OpenPath.Core`.
 - SSH transport: built-in Windows OpenSSH client (`ssh.exe`).
 - SSH full-route mode: Wintun + tun2socks.
 - UDP-capable mode: sing-box with a user-provided config.
@@ -27,12 +27,12 @@ This keeps the security-sensitive networking parts in established components ins
 The current CLI starts and supervises the SSH dynamic forwarding process, and can optionally run a `tun2socks` route mode:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- check
-dotnet run --project windows/src/SshEnv -- deps check
-dotnet run --project windows/src/SshEnv -- deps install
-dotnet run --project windows/src/SshEnv -- plan
-dotnet run --project windows/src/SshEnv -- connect --user USER --host IP_SERVER --local-port 8000
-dotnet run --project windows/src/SshEnv -- sing-box --config C:\path\to\config.json
+dotnet run --project windows/src/OpenPath -- check
+dotnet run --project windows/src/OpenPath -- deps check
+dotnet run --project windows/src/OpenPath -- deps install
+dotnet run --project windows/src/OpenPath -- plan
+dotnet run --project windows/src/OpenPath -- connect --user USER --host IP_SERVER --local-port 8000
+dotnet run --project windows/src/OpenPath -- sing-box --config C:\path\to\config.json
 ```
 
 Equivalent SSH command:
@@ -44,7 +44,7 @@ ssh -N -T -D 127.0.0.1:8000 -p 22 -o ExitOnForwardFailure=yes USER@IP_SERVER
 Password authentication is supported through OpenSSH `SSH_ASKPASS`:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- connect --user USER --host IP_SERVER --password PASSWORD
+dotnet run --project windows/src/OpenPath -- connect --user USER --host IP_SERVER --password PASSWORD
 ```
 
 The desktop app stores saved SSH passwords encrypted with Windows DPAPI for the current Windows user.
@@ -64,14 +64,14 @@ OpenPath checks for stable releases at startup and from **Settings → Applicati
 
 Enable **Always start as administrator** in **Settings → Application** to request Windows elevation on subsequent launches. Cancelling the UAC prompt stops that launch.
 
-OpenPath reads existing profiles, saved passwords and configurations from `%LOCALAPPDATA%\SshEnv`. The installer recognizes previous SshEnv WinUI installations. On first use, WinUI can also import legacy Windows Avalonia profiles.
+OpenPath stores profiles and configurations under `%LOCALAPPDATA%\OpenPath`. On first launch after an upgrade, it imports profiles and managed configurations from earlier Windows installations.
 
 ### Build on Windows
 
 Use the .NET 10 SDK to launch WinUI from source or publish a self-contained EXE. Install [Inno Setup 6.3 or later](https://jrsoftware.org/inno-setup/downloads) to build the installer as well.
 
 ```powershell
-dotnet run --project windows/src/SshEnv.WinUI
+dotnet run --project windows/src/OpenPath.WinUI
 .\publish-winui.ps1 -Version 1.2.3
 .\publish-installers.ps1 -Version 1.2.3
 .\publish-installers.ps1 -RuntimeIdentifier win-arm64 -Version 1.2.3
@@ -114,7 +114,7 @@ Authenticode identifies the publisher and lets Windows verify file integrity. Sm
 The app can install the portable route-mode dependencies into:
 
 ```text
-%LOCALAPPDATA%\SshEnv\tools
+%LOCALAPPDATA%\OpenPath\tools
 ```
 
 Installed files:
@@ -143,7 +143,7 @@ package does not prevent installing the others.
 After installation, the expected `tun2socks.exe` path is:
 
 ```text
-%LOCALAPPDATA%\SshEnv\tools\tun2socks.exe
+%LOCALAPPDATA%\OpenPath\tools\tun2socks.exe
 ```
 
 Dependency paths and status refresh automatically after installation, including
@@ -153,7 +153,7 @@ Regression checks (no third-party test framework required):
 
 ```powershell
 .\scripts\prepare-dependencies.ps1
-dotnet run --project windows/tests/SshEnv.Core.Tests "-p:DependencyBundleDirectory=$PWD\dist\.dependencies-win-x64"
+dotnet run --project windows/tests/OpenPath.Core.Tests "-p:DependencyBundleDirectory=$PWD\dist\.dependencies-win-x64"
 ```
 
 Add `-- --online` to also download and verify the actual upstream archives.
@@ -164,12 +164,12 @@ mismatch, partial installation, cancellation, and stalled HTTP headers/body.
 CLI:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- deps check
-dotnet run --project windows/src/SshEnv -- deps install
-dotnet run --project windows/src/SshEnv -- deps install-sing-box
-dotnet run --project windows/src/SshEnv -- deps install --include-openssh
-dotnet run --project windows/src/SshEnv -- deps list-wintun
-dotnet run --project windows/src/SshEnv -- deps repair-wintun
+dotnet run --project windows/src/OpenPath -- deps check
+dotnet run --project windows/src/OpenPath -- deps install
+dotnet run --project windows/src/OpenPath -- deps install-sing-box
+dotnet run --project windows/src/OpenPath -- deps install --include-openssh
+dotnet run --project windows/src/OpenPath -- deps list-wintun
+dotnet run --project windows/src/OpenPath -- deps repair-wintun
 ```
 
 OpenSSH is handled differently: if `ssh.exe` is missing, `--include-openssh` or the UI prompt starts the elevated Windows Optional Feature installer:
@@ -187,8 +187,8 @@ Repeated failed route-mode attempts can leave extra `tun2socks Tunnel` Wintun ad
 Use `Repair Wintun` in the desktop app, or:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- deps list-wintun
-dotnet run --project windows/src/SshEnv -- deps repair-wintun
+dotnet run --project windows/src/OpenPath -- deps list-wintun
+dotnet run --project windows/src/OpenPath -- deps repair-wintun
 ```
 
 Repair removes only devices with:
@@ -219,7 +219,7 @@ Prerequisites:
 Safe process-only run:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- route `
+dotnet run --project windows/src/OpenPath -- route `
   --user USER `
   --host IP_SERVER `
   --tun2socks-path C:\Tools\tun2socks\tun2socks.exe
@@ -228,7 +228,7 @@ dotnet run --project windows/src/SshEnv -- route `
 Full Windows route run:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- route `
+dotnet run --project windows/src/OpenPath -- route `
   --user USER `
   --host IP_SERVER `
   --primary-interface "Wi-Fi" `
@@ -256,7 +256,7 @@ sing-box mode is separate from SSH route mode. It is intended for UDP-capable fu
 The app does not generate server credentials yet. Provide a working sing-box JSON config from your own server/client profile:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- sing-box --config C:\path\to\config.json
+dotnet run --project windows/src/OpenPath -- sing-box --config C:\path\to\config.json
 ```
 
 The desktop app saves the `sing-box.exe` and config paths in the UI profile. It starts:
@@ -269,11 +269,11 @@ To import a VLESS TLS or REALITY profile in the desktop app:
 
 1. On the Home page, open `Import` and select the VLESS entry.
 2. Paste a full `vless://...` share link or an HTTP(S) subscription URL. You can also import either from the clipboard.
-3. The generated TUN and System Proxy configs are saved under `%LOCALAPPDATA%\SshEnv\configs`.
+3. The generated TUN and System Proxy configs are saved under `%LOCALAPPDATA%\OpenPath\configs`.
 4. Select the imported profile and its TUN or System Proxy routing mode.
 5. Turn on the connection switch.
 
-Subscriptions can return a plain text or Base64 list with one link per line. The app imports supported VLESS TCP profiles with TLS or REALITY and reports skipped entries in the log. Import the URL again to fetch the latest list. Previously imported profiles remain available for manual removal.
+Subscriptions can return a plain text or Base64 list with one link per line. The app imports supported VLESS TCP profiles with TLS or REALITY and reports skipped entries in the log. The desktop app groups servers by subscription, shows provider-reported usage and expiry, and refreshes saved subscriptions at startup or when you click the refresh button. For a subscription imported with an earlier version, enter its original URL once when prompted. Amnezia keys (vpn://) can be copied from the group for use in AmneziaVPN.
 
 For VLESS TUN, open `Tunneling` and choose `Manage exclusions` to configure traffic that must use the normal network connection. The list is saved across application and computer restarts, and applies to every VLESS TUN profile. The app applies temporary `direct` route rules at launch (and local DNS routing for domain and application rules), without modifying the selected sing-box JSON file.
 
@@ -291,7 +291,7 @@ IP/CIDR exclusions are also added to the TUN inbound's `route_exclude_address`. 
 
 Application exclusions can also be added from the detected Windows installed and running applications or by selecting an `.exe` file. Running applications (including Discord and portable games) are detected even without a registry entry. Start the application and use `Refresh list` if it was launched after opening the exclusions editor. Search matches display names, executable names, and paths. The portable exclusion stores only the executable name (for example, `chrome.exe`), not the user-specific installation path.
 
-Run application-discovery regression checks separately with `dotnet run --project windows/tests/SshEnv.Core.Tests -- --catalog-only`. These checks exercise real Windows process discovery, newly launched portable executables, duplicate processes, and inaccessible executable paths.
+Run application-discovery regression checks separately with `dotnet run --project windows/tests/OpenPath.Core.Tests -- --catalog-only`. These checks exercise real Windows process discovery, newly launched portable executables, duplicate processes, and inaccessible executable paths.
 
 The VLESS TUN runtime config always excludes the local loopback networks `127.0.0.0/8` and `::1/128` from automatic TUN routes, so development servers on `localhost` remain reachable even with `strict_route` enabled.
 
@@ -300,8 +300,8 @@ Use `Export exclusions` to create a portable JSON file without server credential
 CLI import:
 
 ```powershell
-dotnet run --project windows/src/SshEnv -- import-vless --link "vless://..."
-dotnet run --project windows/src/SshEnv -- import-vless --link "https://example.com/subscription"
+dotnet run --project windows/src/OpenPath -- import-vless --link "vless://..."
+dotnet run --project windows/src/OpenPath -- import-vless --link "https://example.com/subscription"
 ```
 
 Notes:
@@ -320,8 +320,7 @@ Notes:
   AskPass helper, Windows connection and dependency management, tests, and
   publishing scripts. The Windows solution and publish commands are available
   from the repository root.
-- `linux/` contains the independent [Linux Avalonia app](linux/README.md).
-- `shared/` contains the sing-box profile importer used by both platforms.
+- `shared/` contains the sing-box profile importer used by the WinUI app and CLI.
 - `configs/` contains example sing-box configurations.
 
 ## License

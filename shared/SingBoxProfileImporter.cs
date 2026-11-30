@@ -4,13 +4,74 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace SshEnv.Core;
+namespace OpenPath.Core;
 
 public sealed record ImportedSingBoxProfile(string Name, string ConfigPath);
 
 public sealed record ImportedSingBoxProfilePair(string Name, string TunConfigPath, string SystemProxyConfigPath);
 
-public sealed record SingBoxImportResult(IReadOnlyList<ImportedSingBoxProfilePair> Profiles, int SkippedEntries);
+public sealed record SingBoxImportResult(IReadOnlyList<ImportedSingBoxProfilePair> Profiles, int SkippedEntries,
+    SubscriptionInfo? Subscription = null)
+{
+    public IReadOnlyList<string> AmneziaKeys { get; init; } = [];
+}
+
+public sealed record SubscriptionInfo(string Id, string Host, int ServerCount, long? Upload, long? Download,
+    long? Total, DateTimeOffset? Expires)
+{
+    internal static SubscriptionInfo Read(Uri uri, IEnumerable<string> headers, int serverCount)
+    {
+        var fields = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in headers.SelectMany(value => value.Split([';', ','])))
+        {
+            var pair = field.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (pair.Length == 2 && long.TryParse(pair[1], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var value))
+            {
+                fields[pair[0]] = value;
+            }
+        }
+
+        long? Field(string key) => fields.TryGetValue(key, out var number) ? number : null;
+        var expiry = Field("expire");
+        var id = GetId(uri);
+        return new(id, uri.IdnHost, serverCount, Field("upload"), Field("download"), Field("total"),
+            expiry is > 0 and <= 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(expiry.Value) : null);
+    }
+
+    public static string GetId(Uri uri) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
+
+    public string Describe(bool russian = false) =>
+        (russian ? $"Подписка {Host} · " : $"Subscription {Host} · ") + DescribeUsage(russian);
+
+    public string DescribeUsage(bool russian)
+    {
+        var parts = new List<string> { russian ? $"Серверов: {ServerCount}" : $"Servers: {ServerCount}" };
+        if (Upload is long up && Download is long down)
+            parts.Add((russian ? "Использовано: " : "Used: ") + Bytes((decimal)up + down));
+        else if (Upload is long sent)
+            parts.Add((russian ? "Отправлено: " : "Uploaded: ") + Bytes(sent));
+        else if (Download is long received)
+            parts.Add((russian ? "Получено: " : "Downloaded: ") + Bytes(received));
+        if (Total is > 0)
+            parts.Add((russian ? "Лимит: " : "Limit: ") + Bytes(Total.Value));
+        if (Expires is { } expires)
+            parts.Add((russian ? "До: " : "Expires: ") + expires.ToLocalTime().ToString("g"));
+        return string.Join(" · ", parts);
+    }
+
+    private static string Bytes(decimal value)
+    {
+        string[] units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+        return $"{value:0.##} {units[unit]}";
+    }
+}
 
 public static class SingBoxProfileImporter
 {
@@ -38,13 +99,13 @@ public static class SingBoxProfileImporter
         return WriteProfilePair(profile, baseName, outputDirectory, listenPort);
     }
 
-    public static Task<SingBoxImportResult> ImportLinkAsync(string value, string outputDirectory, int listenPort)
+    public static Task<SingBoxImportResult> ImportLinkAsync(string value, string outputDirectory, int listenPort, CancellationToken cancellation = default)
     {
-        return ImportLinkAsync(value, outputDirectory, listenPort, SubscriptionClient);
+        return ImportLinkAsync(value, outputDirectory, listenPort, SubscriptionClient, cancellation);
     }
 
     internal static async Task<SingBoxImportResult> ImportLinkAsync(
-        string value, string outputDirectory, int listenPort, HttpClient httpClient)
+        string value, string outputDirectory, int listenPort, HttpClient httpClient, CancellationToken cancellation = default)
     {
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("http" or "https"))
@@ -52,10 +113,14 @@ public static class SingBoxProfileImporter
             return new SingBoxImportResult([ImportVlessUriPair(value, outputDirectory, listenPort)], 0);
         }
 
-        string response;
+        string content;
+        string[] headers;
         try
         {
-            response = await httpClient.GetStringAsync(uri).ConfigureAwait(false);
+            using var response = await httpClient.GetAsync(uri, cancellation).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            headers = response.Headers.TryGetValues("Subscription-Userinfo", out var values) ? values.ToArray() : [];
+            content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         }
         catch (HttpRequestException exception) when (exception.StatusCode is { } statusCode)
         {
@@ -65,18 +130,19 @@ public static class SingBoxProfileImporter
         {
             throw new InvalidOperationException("Could not download the subscription.");
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
             throw new TimeoutException("The subscription download timed out.");
         }
 
-        return ImportSubscriptionContent(response, outputDirectory, listenPort);
+        var imported = ImportSubscriptionContent(content, outputDirectory, listenPort);
+        return imported with { Subscription = SubscriptionInfo.Read(uri, headers, imported.Profiles.Count + imported.AmneziaKeys.Count) };
     }
 
     private static SingBoxImportResult ImportSubscriptionContent(string content, string outputDirectory, int listenPort)
     {
         content = content.Trim().TrimStart('\uFEFF');
-        if (!content.Contains("vless://", StringComparison.OrdinalIgnoreCase))
+        if (!content.Contains("://", StringComparison.Ordinal))
         {
             var base64 = string.Concat(content.Where(character => !char.IsWhiteSpace(character)))
                 .Replace('-', '+').Replace('_', '/');
@@ -92,10 +158,16 @@ public static class SingBoxProfileImporter
         }
 
         var profiles = new List<VlessProfile>();
+        var amnezia = new HashSet<string>(StringComparer.Ordinal);
         var uniqueProfiles = new HashSet<VlessProfile>();
         var skipped = 0;
         foreach (var link in content.TrimStart('\uFEFF').Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
+            if (link.StartsWith("vpn://", StringComparison.OrdinalIgnoreCase) && link.Length > 6 && !link.Any(char.IsWhiteSpace))
+            {
+                if (!amnezia.Add(link)) skipped++;
+                continue;
+            }
             try
             {
                 var profile = ParseVlessUri(link, requireTcp: true);
@@ -113,7 +185,7 @@ public static class SingBoxProfileImporter
             skipped++;
         }
 
-        if (profiles.Count == 0)
+        if (profiles.Count == 0 && amnezia.Count == 0)
         {
             throw new ArgumentException("The subscription contains no supported VLESS TLS or REALITY TCP links.");
         }
@@ -127,7 +199,7 @@ public static class SingBoxProfileImporter
             imported.Add(WriteProfilePair(profile, baseName, outputDirectory, listenPort));
         }
 
-        return new SingBoxImportResult(imported, skipped);
+        return new SingBoxImportResult(imported, skipped) { AmneziaKeys = amnezia.ToArray() };
     }
 
     private static ImportedSingBoxProfilePair WriteProfilePair(VlessProfile profile, string baseName, string outputDirectory, int listenPort)

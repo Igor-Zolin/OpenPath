@@ -4,7 +4,7 @@ param(
     [string]$RuntimeIdentifier = 'win-x64',
     [string]$InnoCompiler,
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
-    [string]$Version = '1.7.5',
+    [string]$Version = '1.8.0',
     [switch]$UseExistingPayload
 )
 
@@ -33,7 +33,7 @@ if (-not $InnoCompiler -or -not (Test-Path -LiteralPath $InnoCompiler -PathType 
 
 $compiler = (Get-Item -LiteralPath $InnoCompiler).FullName
 $dist = Join-Path $PSScriptRoot 'dist'
-$recipe = Join-Path $PSScriptRoot 'windows\installer\SshEnv.iss'
+$recipe = Join-Path $PSScriptRoot 'windows\installer\OpenPath.iss'
 $architecture = if ($RuntimeIdentifier -eq 'win-arm64') { 'arm64' } else { 'x64os' }
 
 if (-not $UseExistingPayload) {
