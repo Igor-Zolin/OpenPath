@@ -10,6 +10,9 @@ VersionInfoProductName=OpenPath
 VersionInfoVersion={#GetVersionNumbersString(Payload)}
 AppPublisherURL=https://github.com/Igor-Zolin/OpenPath
 DefaultDirName={localappdata}\Programs\OpenPath
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=no
+AllowNoIcons=yes
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 PrivilegesRequired=lowest
@@ -30,6 +33,9 @@ Source: "{#Payload}"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: Inst
 
 [InstallDelete]
 Type: files; Name: "{autoprograms}\SshEnv (WinUI).lnk"
+Type: files; Name: "{autoprograms}\{#AppName}.lnk"
+Type: files; Name: "{code:PreviousStartShortcut}"; Check: RemoveStartShortcut
+Type: files; Name: "{autodesktop}\{#AppName}.lnk"; Check: RemoveDesktopShortcut
 Type: files; Name: "{app}\SshEnv-WinUI-{#RuntimeIdentifier}.exe"
 
 [UninstallDelete]
@@ -44,8 +50,12 @@ Type: files; Name: "{localappdata}\SshEnv\tools\.dependencies.lock"
 Type: dirifempty; Name: "{localappdata}\SshEnv\tools\licenses"
 Type: dirifempty; Name: "{localappdata}\SshEnv\tools"
 
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
@@ -89,6 +99,46 @@ end;
 function IsAppUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:OPENPATHUPDATE|0}') = '1';
+end;
+
+procedure InitializeWizard;
+begin
+  { Older installers saved Inno Setup's placeholder as the group name. }
+  if CompareText(WizardForm.GroupEdit.Text, '(Default)') = 0 then
+    WizardForm.GroupEdit.Text := '{#AppName}';
+end;
+
+function PreviousStartShortcut(Param: String): String;
+begin
+  Result := ExpandFileName(ExpandConstant('{autoprograms}\') +
+    GetPreviousData('ShortcutGroup', '') + '\{#AppName}.lnk');
+end;
+
+function RemoveStartShortcut: Boolean;
+var
+  PreviousGroup: String;
+begin
+  PreviousGroup := GetPreviousData('ShortcutGroup', '');
+  Result := (PreviousGroup <> '') and
+    (Pos(Lowercase(ExpandConstant('{autoprograms}\')), Lowercase(PreviousStartShortcut(''))) = 1) and
+    (WizardNoIcons or (CompareText(PreviousGroup, WizardGroupValue) <> 0));
+end;
+
+function RemoveDesktopShortcut: Boolean;
+begin
+  Result := (GetPreviousData('DesktopShortcut', '') = '1') and not WizardIsTaskSelected('desktopicon');
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if not WizardNoIcons then
+    SetPreviousData(PreviousDataKey, 'ShortcutGroup', WizardGroupValue)
+  else
+    SetPreviousData(PreviousDataKey, 'ShortcutGroup', '');
+  if WizardIsTaskSelected('desktopicon') then
+    SetPreviousData(PreviousDataKey, 'DesktopShortcut', '1')
+  else
+    SetPreviousData(PreviousDataKey, 'DesktopShortcut', '0');
 end;
 
 procedure InstallDependencies;
