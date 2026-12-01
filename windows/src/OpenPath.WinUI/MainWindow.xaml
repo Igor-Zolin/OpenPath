@@ -61,6 +61,7 @@
                             <Button x:Name="ElevationRestartButton" />
                         </InfoBar.ActionButton>
                     </InfoBar>
+                    <InfoBar x:Name="ConnectionHealthNotice" Severity="Error" IsClosable="False" />
                     <InfoBar x:Name="Notice" IsClosable="True" />
                 </StackPanel>
 
@@ -69,7 +70,6 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <StackPanel Spacing="12">
@@ -226,14 +226,6 @@
                                 Text="No profiles yet." />
                         </Grid>
                     </Border>
-                    <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="EditProfileButton" Content="Edit" IsEnabled="False" />
-                            <Button x:Name="DeleteProfileButton" Content="Delete" IsEnabled="False" />
-                            <Button x:Name="ProfilePingButton" Content="Test latency" Visibility="Collapsed" />
-                            <Button x:Name="PingAllButton" Content="Test all" />
-                        </StackPanel>
-                    </ScrollViewer>
                 </Grid>
 
                 <Grid x:Name="LogsPage" Grid.Row="1" RowSpacing="12" Visibility="Collapsed">

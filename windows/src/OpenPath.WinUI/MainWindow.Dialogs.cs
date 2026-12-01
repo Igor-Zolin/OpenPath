@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         else AddCommand("Edit", Symbol.Edit, CanEditProfile(profile), () => RunActionAsync(() => EditProfileAsync(profile)));
         AddCommand("Connect", Symbol.Play, CanConnectProfile(profile), () => TransitionConnectionAsync(profile));
         AddCommand("Delete", Symbol.Delete, CanDeleteProfile(profile), () => RunActionAsync(() => DeleteProfileAsync(profile)));
-        if (profile.AmneziaKey is null) AddCommand("Ping", Symbol.Clock, !busy && !pinging && !closing, () => MeasureProfilesAsync([profile]));
+        AddCommand("Ping", Symbol.Clock, !busy && !pinging && !closing, () => MeasureProfilesAsync([profile]));
         args.Handled = true;
         menu.ShowAt(target, args.GetPosition(target));
 

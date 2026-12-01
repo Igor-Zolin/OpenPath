@@ -55,7 +55,10 @@ public sealed partial class MainWindow
             ["RoutingMode"] = ("Routing mode", "Режим маршрутизации"),
             ["Latency"] = ("Latency", "Задержка"),
             ["TestLatency"] = ("Test latency", "Проверить задержку"),
-            ["TestAllLatency"] = ("Test all", "Проверить все"),
+            ["PeerPingResult"] = ("ICMP · {0} ms", "ICMP · {0} мс"),
+            ["PeerPingFailed"] = ("No ICMP reply", "Нет ответа ICMP"),
+            ["ConnectionLost"] = ("Connection lost", "Соединение потеряно"),
+            ["CheckingConnection"] = ("Checking connection…", "Проверка соединения…"),
             ["PingAllComplete"] = ("Profile latency checks complete.", "Проверка задержки профилей завершена."),
             ["LatencyProgress"] = ("Testing latency for {0} of {1} profiles…", "Проверка задержки профилей: {0} из {1}…"),
             ["AddManually"] = ("Add manually", "Добавить вручную"),
@@ -123,16 +126,12 @@ public sealed partial class MainWindow
         ModeCombo.PlaceholderText = L("NoProfile");
         PingLabel.Text = L("Latency");
         PingButton.Content = L("TestLatency");
-        PingAllButton.Content = L("TestAllLatency");
-        ProfilePingButton.Content = L("TestLatency");
 
         ProfilesTitle.Text = L("Profiles");
         ProfilesEmptyText.Text = L("NoProfiles");
         AddProfileButton.Content = L("AddProfile");
         ManualProfileItem.Text = L("AddManually");
         ClipboardProfileItem.Text = L("Clipboard");
-        EditProfileButton.Content = L("Edit");
-        DeleteProfileButton.Content = L("Delete");
 
         LogsTitle.Text = L("Logs");
         ClearLogsButton.Content = L("ClearLogs");

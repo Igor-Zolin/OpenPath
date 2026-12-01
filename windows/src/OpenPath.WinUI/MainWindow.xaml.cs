@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     private readonly BoundedLogBuffer logs = new();
     private readonly DispatcherQueueTimer logTimer;
     private string? pendingLogRender;
+    private readonly Dictionary<string, int?> amneziaLatency = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int?> sshLatency = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int?> vlessLatency = new(StringComparer.OrdinalIgnoreCase);
     private readonly SolidColorBrush successfulPingBrush = new(Windows.UI.Color.FromArgb(255, 0, 255, 0));
@@ -120,10 +121,7 @@ public sealed partial class MainWindow : Window
                 ChangeMode(mode);
             }
         };
-        PingButton.Click += async (_, _) => await PingAsync();
-        ProfilePingButton.Click += async (_, _) => await PingSelectedAsync();
-        PingAllButton.Click += async (_, _) => await MeasureProfilesAsync(profileRows);
-        ProfileList.SelectionChanged += (_, _) => UpdateProfileActions();
+        PingButton.Click += async (_, _) => await MeasureProfilesAsync(profileRows);
         ProfileList.Loaded += (_, _) => ScrollToSelectedProfile();
         ProfileList.ItemClick += (_, args) =>
         {
@@ -132,8 +130,6 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(() => ActivateProfile(item));
             }
         };
-        EditProfileButton.Click += async (_, _) => await RunActionAsync(() => EditProfileAsync(ProfileList.SelectedItem as ProfileItem));
-        DeleteProfileButton.Click += async (_, _) => await RunActionAsync(() => DeleteProfileAsync(ProfileList.SelectedItem as ProfileItem));
         ThemeCombo.SelectionChanged += (_, _) => UpdatePreference(ThemeCombo, value =>
         {
             profiles.Theme = value;
@@ -329,7 +325,10 @@ public sealed partial class MainWindow : Window
         foreach (var saved in profiles.Subscriptions.Values)
             AddAmneziaRows(saved.ProtectedAmneziaKeys, saved.Info);
         foreach (var removed in amneziaLabels.Keys.Where(k => !currentKeys.Contains(k)).ToArray())
+        {
             amneziaLabels.Remove(removed);
+            amneziaLatency.Remove(removed);
+        }
 
         void AddAmneziaRows(string[] keys, SubscriptionInfo? subscription)
         {
@@ -370,7 +369,7 @@ public sealed partial class MainWindow : Window
         for (var index = 0; index < items.Length; index++)
         {
             var item = items[index];
-            var (text, brush) = item.Key is null ? GetPingResult(item.IsVless, item.Name) : (string.Empty, null);
+            var (text, brush) = GetPingResult(profileRows[index]);
             var active = item.Key is not null ? item.Key == selectedAmneziaKey : selectedAmneziaKey is null && item.IsVless == IsVless && SameName(item.Name, activeName);
             profileRows[index].Update(active, item.Protocol, text, brush);
         }
@@ -476,32 +475,28 @@ public sealed partial class MainWindow : Window
         protocolLabelsVersion++;
     }
 
-    private Dictionary<string, int?> PingResults(bool isVless) => isVless ? vlessLatency : sshLatency;
+    private Dictionary<string, int?> PingResults(ProfileItem profile) =>
+        profile.AmneziaKey is not null ? amneziaLatency : profile.IsVless ? vlessLatency : sshLatency;
 
-    private (string Text, Brush? Brush) GetPingResult(bool isVless, string? name)
+    private (string Text, Brush? Brush) GetPingResult(ProfileItem? profile)
     {
-        if (name is null || !PingResults(isVless).TryGetValue(name, out var milliseconds))
+        if (profile is null || !PingResults(profile).TryGetValue(profile.AmneziaKey ?? profile.Name, out var milliseconds))
         {
             return (string.Empty, null);
         }
 
         return milliseconds is int value
-            ? (UiText.Format("PingResult", value), successfulPingBrush)
-            : (L("PingFailed"), failedPingBrush);
+            ? (string.Format(L(profile.AmneziaKey is null ? "PingResult" : "PeerPingResult"), value), successfulPingBrush)
+            : (L(profile.AmneziaKey is null ? "PingFailed" : "PeerPingFailed"), failedPingBrush);
     }
 
     private void UpdatePingResult()
     {
-        if (selectedAmneziaKey is not null)
-        {
-            PingResultText.Text = "—";
-            PingResultText.ClearValue(TextBlock.ForegroundProperty);
-            return;
-        }
-        var activeName = ActiveName;
-        var (text, brush) = pingQueue?.Any(item => item.IsVless == IsVless && SameName(item.Name, activeName)) == true
+        var active = profileRows.FirstOrDefault(item => item.IsActive);
+        var (text, brush) = active is not null && pingQueue?.Any(item => item.IsVless == active.IsVless &&
+            item.AmneziaKey == active.AmneziaKey && SameName(item.Name, active.Name)) == true
             ? (L("Pinging"), (Brush?)null)
-            : GetPingResult(IsVless, activeName);
+            : GetPingResult(active);
         PingResultText.Text = text;
         if (brush is null)
         {
@@ -531,9 +526,11 @@ public sealed partial class MainWindow : Window
             updatingControls = false;
         }
 
-        StatusText.Text = amneziaConnection is not null && connected
-            ? $"{L(amneziaReady && !stopping ? "Connected" : "Working")} · AmneziaWG · {amneziaConnection}"
-            : stopping || busy || transitioning ? L("Working") : L(connected ? "Connected" : "Disconnected");
+        var status = stopping || transitioning ? "Working" : !connected ? "Disconnected"
+            : connectionHealthy switch { true => "Connected", false => "ConnectionLost", null => "CheckingConnection" };
+        StatusText.Text = amneziaConnection is null ? L(status) : $"{L(status)} · AmneziaWG · {amneziaConnection}";
+        ConnectionHealthNotice.Message = L("ConnectionLost");
+        ConnectionHealthNotice.IsOpen = status == "ConnectionLost";
         ConnectionSwitch.IsEnabled = canToggle;
         ModeCombo.IsEnabled = editable && selectedAmneziaKey is null && ActiveName is not null;
         ProfileList.IsItemClickEnabled = available;
@@ -546,21 +543,8 @@ public sealed partial class MainWindow : Window
         RestartAsAdminButton.IsEnabled = editable && !Administrator;
         ElevationRestartButton.IsEnabled = RestartAsAdminButton.IsEnabled;
         CheckSshButton.IsEnabled = available;
-        PingButton.IsEnabled = selectedAmneziaKey is null && ActiveName is not null && !pinging && !busy && !closing;
-        PingAllButton.IsEnabled = profileRows.Any(p => p.AmneziaKey is null) && !pinging && !busy && !closing;
-        UpdateProfileActions();
+        PingButton.IsEnabled = profileRows.Length > 0 && !pinging && !busy && !closing;
         tray.Update(L("OpenApp"), StatusText.Text, L(connected ? "Disconnect" : "Connect"), L("Exit"), canToggle);
-    }
-
-    private void UpdateProfileActions()
-    {
-        var selected = ProfileList.SelectedItem as ProfileItem;
-        var editable = selected is not null && CanEditProfile(selected);
-        var canPingSelected = selected is { IsActive: false, AmneziaKey: null };
-        EditProfileButton.IsEnabled = editable;
-        DeleteProfileButton.IsEnabled = selected is not null && CanDeleteProfile(selected);
-        ProfilePingButton.Visibility = VisibilityFor(canPingSelected);
-        ProfilePingButton.IsEnabled = canPingSelected && !pinging && !busy && !closing;
     }
 
     private bool CanEditProfile(ProfileItem item) => item.AmneziaKey is null && CanDeleteProfile(item);

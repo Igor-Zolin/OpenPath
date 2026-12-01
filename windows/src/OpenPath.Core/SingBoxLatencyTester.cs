@@ -57,39 +57,7 @@ public static class SingBoxLatencyTester
                 Proxy = new WebProxy($"http://127.0.0.1:{localPort}") { BypassProxyOnLocal = false }
             };
             using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-            Exception? lastProbeFailure = null;
-            foreach (var probeUri in ProbeUris)
-            {
-                using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                requestCancellation.CancelAfter(RequestTimeout);
-                try
-                {
-                    using var request = new HttpRequestMessage(HttpMethod.Get, probeUri);
-                    var stopwatch = Stopwatch.StartNew();
-                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestCancellation.Token);
-                    stopwatch.Stop();
-                    if ((int)response.StatusCode < 500)
-                    {
-                        return stopwatch.Elapsed;
-                    }
-
-                    lastProbeFailure = new InvalidOperationException($"{probeUri.Host} returned HTTP {(int)response.StatusCode}.");
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (OperationCanceledException)
-                {
-                    lastProbeFailure = new TimeoutException($"{probeUri.Host} did not respond in time.");
-                }
-                catch (HttpRequestException exception)
-                {
-                    lastProbeFailure = new InvalidOperationException($"{probeUri.Host}: {exception.Message}", exception);
-                }
-            }
-
-            throw new InvalidOperationException("The VLESS key could not reach any latency probe.", lastProbeFailure);
+            return await MeasureConnectivityAsync(client, cancellationToken);
         }
         finally
         {
@@ -115,6 +83,43 @@ public static class SingBoxLatencyTester
 
             TryDelete(temporaryConfigPath);
         }
+    }
+
+    public static async Task<TimeSpan> MeasureConnectivityAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        Exception? lastProbeFailure = null;
+        foreach (var probeUri in ProbeUris)
+        {
+            using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCancellation.CancelAfter(RequestTimeout);
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, probeUri);
+                var stopwatch = Stopwatch.StartNew();
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestCancellation.Token);
+                stopwatch.Stop();
+                if (response.IsSuccessStatusCode)
+                {
+                    return stopwatch.Elapsed;
+                }
+
+                lastProbeFailure = new InvalidOperationException($"{probeUri.Host} returned HTTP {(int)response.StatusCode}.");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                lastProbeFailure = new TimeoutException($"{probeUri.Host} did not respond in time.");
+            }
+            catch (HttpRequestException exception)
+            {
+                lastProbeFailure = new InvalidOperationException($"{probeUri.Host}: {exception.Message}", exception);
+            }
+        }
+
+        throw new InvalidOperationException("Could not reach any connectivity probe.", lastProbeFailure);
     }
 
     internal static string CreateProbeConfig(string sourceConfig, int localPort)

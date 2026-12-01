@@ -71,6 +71,7 @@ public sealed partial class MainWindow
     {
         Func<CancellationToken, Task<int>>? run = null;
         var mode = profiles.Mode;
+        WebProxy? healthProxy = null;
         AmneziaWgConfig? awg = null;
         if (target?.AmneziaKey is { } key)
         {
@@ -93,6 +94,12 @@ public sealed partial class MainWindow
                 mode = profiles.Mode;
             }
 
+            healthProxy = mode switch
+            {
+                ConnectionMode.Socks => new WebProxy($"socks5://127.0.0.1:{ssh!.LocalPort}"),
+                ConnectionMode.SystemProxy => new WebProxy($"http://127.0.0.1:{vless!.SystemProxyPort}"),
+                _ => null
+            };
             run = await PrepareConnectionAsync(mode, ssh, vless, profiles.DirectRules.ToArray(),
                 profiles.TlsFragmentation, cancellation);
             cancellation.ThrowIfCancellationRequested();
@@ -119,11 +126,13 @@ public sealed partial class MainWindow
         var lifetime = new CancellationTokenSource();
         connectionCancellation = lifetime;
         connectionTask = Task.Run(() => run(lifetime.Token), lifetime.Token);
-        _ = ObserveConnectionAsync(connectionTask, lifetime);
+        connectionHealthy = null;
+        var monitor = MonitorConnectionAsync(healthProxy, lifetime);
+        _ = ObserveConnectionAsync(connectionTask, lifetime, monitor);
         Refresh();
     }
 
-    private async Task ObserveConnectionAsync(Task<int> running, CancellationTokenSource lifetime)
+    private async Task ObserveConnectionAsync(Task<int> running, CancellationTokenSource lifetime, Task monitor)
     {
         try
         {
@@ -154,7 +163,46 @@ public sealed partial class MainWindow
                 }
             }
 
+            lifetime.Cancel();
+            await monitor;
             lifetime.Dispose();
+        }
+    }
+
+    private bool? connectionHealthy;
+
+    private async Task MonitorConnectionAsync(WebProxy? proxy, CancellationTokenSource lifetime)
+    {
+        var token = lifetime.Token;
+        using var handler = new HttpClientHandler { UseProxy = proxy is not null, Proxy = proxy, UseCookies = false };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+                if (amneziaConnection is not null && !amneziaReady) continue;
+
+                bool healthy;
+                try
+                {
+                    await SingBoxLatencyTester.MeasureConnectivityAsync(client, token);
+                    healthy = true;
+                }
+                catch (InvalidOperationException)
+                {
+                    healthy = false;
+                }
+
+                if (token.IsCancellationRequested || closing || connectionCancellation != lifetime) return;
+                if (connectionHealthy == healthy) continue;
+                connectionHealthy = healthy;
+                logs.Enqueue(L(healthy ? "Connected" : "ConnectionLost"));
+                UpdateConnectionControls();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
         }
     }
 
@@ -224,21 +272,8 @@ public sealed partial class MainWindow
         Notify(message, InfoBarSeverity.Error);
     }
 
-    private Task PingAsync() =>
-        profileRows.FirstOrDefault(item => item.IsActive) is { } profile
-            ? MeasureProfilesAsync([profile])
-            : Task.CompletedTask;
-
-    private Task PingSelectedAsync()
-    {
-        return ProfileList.SelectedItem is ProfileItem profile
-            ? MeasureProfilesAsync([profile])
-            : Task.CompletedTask;
-    }
-
     private async Task MeasureProfilesAsync(IReadOnlyList<ProfileItem> queue)
     {
-        queue = queue.Where(item => item.AmneziaKey is null).ToArray();
         if (queue.Count == 0 || pinging || busy || closing)
         {
             return;
@@ -313,18 +348,22 @@ public sealed partial class MainWindow
                 continue;
             }
 
-            var results = PingResults(profile.IsVless);
+            var results = PingResults(profile);
+            var key = profile.AmneziaKey ?? profile.Name;
             try
             {
                 var hintMode = vlessMode;
-                var elapsed = await Task.Run(() => source is VlessProfile vless
-                    ? MeasureVlessLatencyAsync(vless, hintMode, bundledExecutable, cancellation)
-                    : SshLatencyTester.MeasureAsync(((SshProfile)source).Host, ((SshProfile)source).SshPort, cancellation),
-                    cancellation);
+                var elapsed = await Task.Run(() => source switch
+                {
+                    VlessProfile vless => MeasureVlessLatencyAsync(vless, hintMode, bundledExecutable, cancellation),
+                    SshProfile ssh => SshLatencyTester.MeasureAsync(ssh.Host, ssh.SshPort, cancellation),
+                    string protectedKey => MeasureAmneziaLatencyAsync(protectedKey, cancellation),
+                    _ => throw new InvalidOperationException()
+                }, cancellation);
                 var milliseconds = Math.Max(1, (int)Math.Round(elapsed.TotalMilliseconds));
                 if (ReferenceEquals(source, FindPingProfile(profile)))
                 {
-                    results[profile.Name] = milliseconds;
+                    results[key] = milliseconds;
                 }
 
                 logs.Enqueue($"{profile.Name}: {UiText.Format("PingResult", milliseconds)}");
@@ -335,7 +374,7 @@ public sealed partial class MainWindow
                 logs.Enqueue(message);
                 if (ReferenceEquals(source, FindPingProfile(profile)))
                 {
-                    results[profile.Name] = null;
+                    results[key] = null;
                     if (queue.Count == 1)
                     {
                         Notify(message, InfoBarSeverity.Error);
@@ -345,14 +384,28 @@ public sealed partial class MainWindow
 
             if (ReferenceEquals(source, FindPingProfile(profile)))
             {
-                var (text, brush) = GetPingResult(profile.IsVless, profile.Name);
-                profileRows.FirstOrDefault(row => row.AmneziaKey is null && row.IsVless == profile.IsVless && SameName(row.Name, profile.Name))
+                var (text, brush) = GetPingResult(profile);
+                profileRows.FirstOrDefault(row => row.AmneziaKey == profile.AmneziaKey && row.IsVless == profile.IsVless && SameName(row.Name, profile.Name))
                     ?.UpdateLatency(text, brush);
             }
         }
     }
 
-    private object? FindPingProfile(ProfileItem item) => item.IsVless
+    private static async Task<TimeSpan> MeasureAmneziaLatencyAsync(string key, CancellationToken cancellation)
+    {
+        var config = AmneziaWgConfig.Parse(ProfileStore.UnprotectPassword(key));
+        var endpoint = config.Config.Split('\n').Select(line => line.Split('=', 2, StringSplitOptions.TrimEntries))
+            .First(pair => pair.Length == 2 && pair[0].Equals("Endpoint", StringComparison.OrdinalIgnoreCase))[1];
+        var host = new Uri($"udp://{endpoint}").DnsSafeHost;
+        using var ping = new Ping();
+        var reply = await ping.SendPingAsync(host, TimeSpan.FromSeconds(5), cancellationToken: cancellation);
+        if (reply.Status != IPStatus.Success) throw new InvalidOperationException($"ICMP: {reply.Status}");
+        return TimeSpan.FromMilliseconds(reply.RoundtripTime);
+    }
+
+    private object? FindPingProfile(ProfileItem item) => item.AmneziaKey is { } key
+        ? amneziaLabels.ContainsKey(key) ? key : null
+        : item.IsVless
         ? profiles.Vless.Find(profile => SameName(profile.Name, item.Name))
         : profiles.Ssh.Find(profile => SameName(profile.Name, item.Name));
 
