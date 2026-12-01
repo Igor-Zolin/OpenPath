@@ -18,12 +18,6 @@ public sealed partial class MainWindow
 
     private Task ChangeConnectionAsync(bool connect)
     {
-        if (connect && selectedAmneziaKey is { } key)
-            return RunActionAsync(() =>
-            {
-                StartAmnezia(AmneziaWgConfig.Parse(ProfileStore.UnprotectPassword(key)), key);
-                return Task.CompletedTask;
-            });
         var target = connect ? profileRows.FirstOrDefault(item => item.IsActive) : null;
         if (connect && target is null)
         {
@@ -36,7 +30,7 @@ public sealed partial class MainWindow
 
     private bool CanConnectProfile(ProfileItem item) =>
         !transitioning && !busy && !closing && activeDialog is null &&
-        profileRows.Contains(item) && (connectionTask is null || !item.IsActive);
+        item.CanStart && profileRows.Contains(item) && (connectionTask is null || !item.IsActive);
 
     private async Task TransitionConnectionAsync(ProfileItem? target)
     {
@@ -77,7 +71,19 @@ public sealed partial class MainWindow
     {
         Func<CancellationToken, Task<int>>? run = null;
         var mode = profiles.Mode;
-        if (target is not null)
+        AmneziaWgConfig? awg = null;
+        if (target?.AmneziaKey is { } key)
+        {
+            awg = AmneziaWgConfig.Parse(ProfileStore.UnprotectPassword(key), target.Name);
+            if (!Administrator) throw new InvalidOperationException(L("ElevationRequired"));
+            run = token => AmneziaWgTunnel.RunAsync(awg, typeof(MainWindow).Assembly, () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (connectionCancellation?.Token != token || closing) return;
+                amneziaReady = true;
+                UpdateConnectionControls();
+            }), token);
+        }
+        else if (target is not null)
         {
             var ssh = target.IsVless ? null : profiles.Ssh.Find(item => SameName(item.Name, target.Name));
             var vless = target.IsVless ? profiles.Vless.Find(item => SameName(item.Name, target.Name)) : null;
@@ -100,7 +106,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        SelectProfile(target.IsVless, target.Name);
+        SelectProfile(target);
+        amneziaConnection = awg?.Name;
+        amneziaReady = false;
         profiles.Mode = mode;
         Save();
         if (!pinging)
@@ -230,6 +238,7 @@ public sealed partial class MainWindow
 
     private async Task MeasureProfilesAsync(IReadOnlyList<ProfileItem> queue)
     {
+        queue = queue.Where(item => item.AmneziaKey is null).ToArray();
         if (queue.Count == 0 || pinging || busy || closing)
         {
             return;
@@ -337,7 +346,7 @@ public sealed partial class MainWindow
             if (ReferenceEquals(source, FindPingProfile(profile)))
             {
                 var (text, brush) = GetPingResult(profile.IsVless, profile.Name);
-                profileRows.FirstOrDefault(row => row.IsVless == profile.IsVless && SameName(row.Name, profile.Name))
+                profileRows.FirstOrDefault(row => row.AmneziaKey is null && row.IsVless == profile.IsVless && SameName(row.Name, profile.Name))
                     ?.UpdateLatency(text, brush);
             }
         }

@@ -84,10 +84,22 @@ public sealed partial class MainWindow
         }
 
         var menu = new MenuFlyout();
-        AddCommand("Edit", Symbol.Edit, CanEditProfile(profile), () => RunActionAsync(() => EditProfileAsync(profile)));
+        if (profile.AmneziaKey is { } key)
+        {
+            var copy = new MenuFlyoutItem { Text = UiText.Language == UiLanguage.Russian ? "Скопировать" : "Copy", Icon = new SymbolIcon(Symbol.Copy) };
+            copy.Click += async (_, _) => await RunActionAsync(() =>
+            {
+                var data = new DataPackage();
+                data.SetText(ProfileStore.UnprotectPassword(key));
+                Clipboard.SetContent(data);
+                return Task.CompletedTask;
+            });
+            menu.Items.Add(copy);
+        }
+        else AddCommand("Edit", Symbol.Edit, CanEditProfile(profile), () => RunActionAsync(() => EditProfileAsync(profile)));
         AddCommand("Connect", Symbol.Play, CanConnectProfile(profile), () => TransitionConnectionAsync(profile));
-        AddCommand("Delete", Symbol.Delete, CanEditProfile(profile), () => RunActionAsync(() => DeleteProfileAsync(profile)));
-        AddCommand("Ping", Symbol.Clock, !busy && !pinging && !closing, () => MeasureProfilesAsync([profile]));
+        AddCommand("Delete", Symbol.Delete, CanDeleteProfile(profile), () => RunActionAsync(() => DeleteProfileAsync(profile)));
+        if (profile.AmneziaKey is null) AddCommand("Ping", Symbol.Clock, !busy && !pinging && !closing, () => MeasureProfilesAsync([profile]));
         args.Handled = true;
         menu.ShowAt(target, args.GetPosition(target));
 
@@ -497,12 +509,6 @@ public sealed partial class MainWindow
     private async Task ImportAmneziaAsync()
     {
         var form = new StackPanel { Spacing = 10 };
-        if (AmneziaWgTunnel.FindEngine() is null)
-            form.Children.Add(new HyperlinkButton
-            {
-                Content = UiText.Language == UiLanguage.Russian ? "Скачать AmneziaWG для Windows" : "Download AmneziaWG for Windows",
-                NavigateUri = new Uri("https://github.com/amnezia-vpn/amneziawg-windows-client/releases/latest")
-            });
         var field = AddDialogTextBox(form, "vpn:// / .conf");
         field.AcceptsReturn = true;
         var feedback = CreateDialogFeedback();
@@ -525,78 +531,8 @@ public sealed partial class MainWindow
         if (profiles.LocalAmneziaKeys.Any(key => ProfileStore.UnprotectPassword(key) == value)) return;
         var previous = profiles.LocalAmneziaKeys;
         profiles.LocalAmneziaKeys = [.. previous, ProfileStore.ProtectPassword(value)];
+        EnsureActiveProfile();
         if (!Save()) profiles.LocalAmneziaKeys = previous;
-        Refresh();
-    }
-
-    private void AmneziaProfilesClicked(object sender, RoutedEventArgs args)
-    {
-        if (sender is not Button { DataContext: ProfileGroup group } button) return;
-        var menu = new MenuFlyout();
-        for (var i = 0; i < group.Keys.Length; i++)
-        {
-            var key = group.Keys[i];
-            var label = $"Amnezia {i + 1}";
-            AmneziaWgConfig? config = null;
-            string? problem = null;
-            try { config = AmneziaWgConfig.Parse(ProfileStore.UnprotectPassword(key), label); }
-            catch (Exception error) { problem = error.Message; }
-            var item = new MenuFlyoutSubItem { Text = config?.Name ?? label };
-            var connect = new MenuFlyoutItem { Text = L("Connect"), IsEnabled = connectionTask is null && !busy && !transitioning };
-            connect.Click += async (_, _) => await RunActionAsync(() =>
-            {
-                if (config is null) throw new InvalidDataException(problem);
-                StartAmnezia(config, key);
-                return Task.CompletedTask;
-            });
-            item.Items.Add(connect);
-            var copy = new MenuFlyoutItem { Text = UiText.Language == UiLanguage.Russian ? "Скопировать" : "Copy" };
-            copy.Click += async (_, _) => await RunActionAsync(() =>
-            {
-                var data = new DataPackage();
-                data.SetText(ProfileStore.UnprotectPassword(key));
-                Clipboard.SetContent(data);
-                return Task.CompletedTask;
-            });
-            item.Items.Add(copy);
-            if (group.Id.Length == 0)
-            {
-                var remove = new MenuFlyoutItem { Text = L("Delete"), IsEnabled = connectionTask is null };
-                remove.Click += (_, _) =>
-                {
-                    var previous = profiles.LocalAmneziaKeys;
-                    profiles.LocalAmneziaKeys = previous.Where(entry => entry != key).ToArray();
-                    if (!Save()) profiles.LocalAmneziaKeys = previous;
-                    Refresh();
-                };
-                item.Items.Add(remove);
-            }
-            menu.Items.Add(item);
-        }
-        menu.ShowAt(button);
-    }
-
-    private void StartAmnezia(AmneziaWgConfig config, string key)
-    {
-        if (closing || busy || transitioning || connectionTask is not null) return;
-        if (AmneziaWgTunnel.FindEngine() is null)
-            throw new InvalidOperationException(UiText.Language == UiLanguage.Russian
-                ? "Установите официальный AmneziaWG для Windows и повторите подключение."
-                : "Install the official AmneziaWG for Windows and reconnect.");
-        if (!Administrator) throw new InvalidOperationException(L("ElevationRequired"));
-        var lifetime = new CancellationTokenSource();
-        connectionCancellation = lifetime;
-        selectedAmneziaKey = key;
-        amneziaConnection = config.Name;
-        amneziaReady = false;
-        Notice.IsOpen = false;
-        connectionTask = Task.Run(() => AmneziaWgTunnel.RunAsync(config, () => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (connectionCancellation != lifetime || closing) return;
-            amneziaReady = true;
-            UpdateConnectionControls();
-        }), lifetime.Token));
-        _ = ObserveConnectionAsync(connectionTask, lifetime);
         Refresh();
     }
 
@@ -651,9 +587,8 @@ public sealed partial class MainWindow
 
         if (current is not null)
         {
-            var keys = previous?.ProtectedAmneziaKeys;
-            if (keys is null || !keys.Select(ProfileStore.UnprotectPassword).SequenceEqual(imported.AmneziaKeys))
-                keys = imported.AmneziaKeys.Select(ProfileStore.ProtectPassword).ToArray();
+            var existing = (previous?.ProtectedAmneziaKeys ?? []).ToLookup(ProfileStore.UnprotectPassword, StringComparer.Ordinal);
+            var keys = imported.AmneziaKeys.Select(raw => existing[raw].FirstOrDefault() ?? ProfileStore.ProtectPassword(raw)).ToArray();
             profiles.Subscriptions[current.Id] = new SavedSubscription(current,
                 previous?.ProtectedUrl ?? ProfileStore.ProtectPassword(value.Trim()), keys);
         }
@@ -686,23 +621,31 @@ public sealed partial class MainWindow
 
     private async Task DeleteProfileAsync(ProfileItem? item)
     {
-        if (item is null || !CanEditProfile(item))
+        if (item is null || !CanDeleteProfile(item))
         {
             return;
         }
 
         var content = new TextBlock
         {
-            Text = string.Format(L(item.IsVless ? "DeleteVlessQuestion" : "DeleteSshQuestion"), item.Name),
+            Text = item.AmneziaKey is not null ? item.Name : string.Format(L(item.IsVless ? "DeleteVlessQuestion" : "DeleteSshQuestion"), item.Name),
             TextWrapping = TextWrapping.Wrap
         };
-        var dialog = CreateDialog(L(item.IsVless ? "DeleteVlessConfig" : "DeleteSshConfig"), content, L("Delete"));
+        var dialog = CreateDialog(item.AmneziaKey is not null ? L("Delete") : L(item.IsVless ? "DeleteVlessConfig" : "DeleteSshConfig"), content, L("Delete"));
         dialog.DefaultButton = ContentDialogButton.Close;
-        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || !CanEditProfile(item))
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || !CanDeleteProfile(item))
         {
             return;
         }
 
+        if (item.AmneziaKey is { } key)
+        {
+            var previous = profiles.LocalAmneziaKeys;
+            profiles.LocalAmneziaKeys = previous.Where(entry => entry != key).ToArray();
+            if (!Save()) profiles.LocalAmneziaKeys = previous;
+            Refresh();
+            return;
+        }
         if (item.IsVless)
         {
             profiles.Vless.RemoveAll(profile => SameName(profile.Name, item.Name));

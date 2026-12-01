@@ -163,10 +163,6 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto" />
-                                                        <RowDefinition Height="Auto" />
-                                                    </Grid.RowDefinitions>
                                                 <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                                         Margin="0,4" Padding="10,8" Click="ProfileGroupClicked">
                                                     <Grid ColumnSpacing="10">
@@ -186,8 +182,6 @@
                                                         ToolTipService.ToolTip="{x:Bind RefreshLabel}" AutomationProperties.Name="{x:Bind RefreshLabel}">
                                                     <SymbolIcon Symbol="Refresh" />
                                                 </Button>
-                                                <Button Grid.Row="1" Grid.ColumnSpan="2" Margin="12,2" Click="AmneziaProfilesClicked"
-                                                        Visibility="{x:Bind KeysVisibility, Mode=OneWay}" Content="{x:Bind AmneziaLabel}" />
                                                 </Grid>
                                             </DataTemplate>
                                         </GroupStyle.HeaderTemplate>

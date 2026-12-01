@@ -13,7 +13,7 @@ The first layer is safe and simple. The second layer requires administrator priv
 
 ## Chosen Stack
 
-- Desktop app: .NET 10 with WinUI 3.
+- Desktop app: .NET 10 with WinUI 3. Building the bundled AmneziaWG service requires Go 1.25 or later.
 - CLI companion: diagnostics, dependency management, and headless connections.
 - Shared networking logic: `OpenPath.Core`.
 - SSH transport: built-in Windows OpenSSH client (`ssh.exe`).
@@ -273,7 +273,7 @@ To import a VLESS TLS or REALITY profile in the desktop app:
 4. Select the imported profile and its TUN or System Proxy routing mode.
 5. Turn on the connection switch.
 
-Subscriptions can return a plain text or Base64 list with one link per line. The app imports supported VLESS TCP profiles with TLS or REALITY and reports skipped entries in the log. The desktop app groups servers by subscription, shows provider-reported usage and expiry, and refreshes saved subscriptions at startup or when you click the refresh button. For a subscription imported with an earlier version, enter its original URL once when prompted. For AmneziaWG, install the [official Windows engine](https://github.com/amnezia-vpn/amneziawg-windows-client/releases) in its default location and run OpenPath as administrator. In the subscription group, open **AmneziaWG**, choose a key, then **Connect**. The main switch disconnects the tunnel. Standalone AmneziaWG `.conf` files and `vpn://` keys can also be added through **Import → AmneziaWG**. Keys must contain an embedded AmneziaWG configuration. For account or provisioning keys, export a native AmneziaWG configuration from the provider.
+Subscriptions can return a plain text or Base64 list with one link per line. The app imports supported VLESS TCP profiles with TLS or REALITY and reports skipped entries in the log. The desktop app groups servers by subscription, shows provider-reported usage and expiry, and refreshes saved subscriptions at startup or when you click the refresh button. For a subscription imported with an earlier version, enter its original URL once when prompted. OpenPath includes its own Windows tunnel service built from the upstream AmneziaWG Go modules and ships the matching Wintun driver library. Run OpenPath as administrator to connect. Select an AmneziaWG server in the local or subscription group and use the main connection switch. Standalone AmneziaWG `.conf` files and `vpn://` keys can also be added through **Import → AmneziaWG**. Keys must contain an embedded AmneziaWG configuration. For account or provisioning keys, export a native AmneziaWG configuration from the provider.
 
 For VLESS TUN, open `Tunneling` and choose `Manage exclusions` to configure traffic that must use the normal network connection. The list is saved across application and computer restarts, and applies to every VLESS TUN profile. The app applies temporary `direct` route rules at launch (and local DNS routing for domain and application rules), without modifying the selected sing-box JSON file.
 

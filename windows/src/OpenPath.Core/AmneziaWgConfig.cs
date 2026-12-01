@@ -20,7 +20,7 @@ public sealed record AmneziaWgConfig(string Name, string Config)
 
         try
         {
-            var encoded = value[6..].TrimEnd('=').Replace('-', '+').Replace('_', '/');
+            var encoded = value[6..].Replace(@"\_", "_").TrimEnd('=').Replace('-', '+').Replace('_', '/');
             var bytes = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
             if (bytes.Length >= 6 && bytes[0] == 0 && bytes[4] == 0x78)
             {

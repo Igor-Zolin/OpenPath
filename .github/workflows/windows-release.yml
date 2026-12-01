@@ -47,6 +47,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: windows/awg-service/go.mod
+          cache-dependency-path: windows/awg-service/go.sum
+
       - name: Test Windows core
         if: matrix.rid == 'win-x64'
         run: |

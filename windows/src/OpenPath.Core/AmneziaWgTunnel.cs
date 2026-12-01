@@ -9,21 +9,15 @@ namespace OpenPath.Core;
 
 public static class AmneziaWgTunnel
 {
-    public static string? FindEngine()
+    public static async Task<int> RunAsync(AmneziaWgConfig profile, System.Reflection.Assembly bundle,
+        Action ready, CancellationToken cancellation)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "AmneziaWG", "amneziawg.exe");
-        return File.Exists(path) ? path : null;
-    }
-
-    public static async Task<int> RunAsync(AmneziaWgConfig profile, Action ready, CancellationToken cancellation)
-    {
-        var engine = FindEngine() ?? throw new FileNotFoundException("Install AmneziaWG for Windows first.");
         if (!TunnelSession.IsWindowsAdministrator()) throw new InvalidOperationException("AmneziaWG requires administrator privileges.");
         using var lease = new SessionRegistry().Acquire();
         cancellation.ThrowIfCancellationRequested();
         var name = "OpenPath-" + Guid.NewGuid().ToString("N")[..16];
         var serviceName = "AmneziaWGTunnel$" + name;
-        var directory = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(engine)!, name));
+        var directory = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), name));
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(true, false);
         foreach (var sid in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
@@ -34,8 +28,16 @@ public static class AmneziaWgTunnel
         var created = false;
         try
         {
+            foreach (var file in new[] { "OpenPath.AwgService.exe", "wintun.dll", "OpenPath.AwgService-LICENSE.txt" })
+            {
+                using var resource = bundle.GetManifestResourceStream("OpenPath.Awg." + file)
+                    ?? throw new InvalidDataException($"Missing embedded AmneziaWG component: {file}");
+                await using var output = new FileStream(Path.Combine(directory.FullName, file), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await resource.CopyToAsync(output, cancellation);
+            }
+            var engine = Path.Combine(directory.FullName, "OpenPath.AwgService.exe");
             await File.WriteAllTextAsync(path, profile.Config, cancellation);
-            await ConfigureServiceAsync("create", serviceName, "binPath=", $"\"{engine}\" /tunnelservice \"{path}\"",
+            await ConfigureServiceAsync("create", serviceName, "binPath=", $"\"{engine}\" \"{path}\"",
                 "start=", "demand", "depend=", "Nsi/TcpIp");
             created = true;
             await ConfigureServiceAsync("sidtype", serviceName, "unrestricted");
@@ -89,8 +91,7 @@ public static class AmneziaWgTunnel
             }
             finally
             {
-                File.Delete(path);
-                directory.Delete();
+                directory.Delete(recursive: true);
             }
         }
     }
