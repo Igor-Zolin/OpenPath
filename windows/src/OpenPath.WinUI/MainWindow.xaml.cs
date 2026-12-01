@@ -177,6 +177,9 @@ public sealed partial class MainWindow : Window
     private SshProfile? ActiveSsh => profiles.Ssh.Find(profile => SameName(profile.Name, profiles.SelectedSsh));
     private VlessProfile? ActiveVless => profiles.Vless.Find(profile => SameName(profile.Name, profiles.SelectedVless));
     private string? ActiveName => IsVless ? ActiveVless?.Name : ActiveSsh?.Name;
+    private string? selectedAmneziaKey;
+    private string? amneziaConnection;
+    private bool amneziaReady;
     private bool Administrator => TunnelSession.IsWindowsAdministrator();
 
     private void AttachWindowScaleHandler(object sender, RoutedEventArgs args)
@@ -250,11 +253,16 @@ public sealed partial class MainWindow : Window
 
     private void Refresh()
     {
+        if (selectedAmneziaKey is { } key && connectionTask is null && !profiles.LocalAmneziaKeys.Contains(key) &&
+            !profiles.Subscriptions.Values.Any(saved => saved.ProtectedAmneziaKeys.Contains(key)))
+            selectedAmneziaKey = null;
         updatingControls = true;
         try
         {
             var modes = new List<(ConnectionMode Mode, string Label)>();
-            if (IsVless && ActiveVless is { } vless)
+            if (selectedAmneziaKey is not null)
+                modes.Add((profiles.Mode, "AmneziaWG TUN"));
+            else if (IsVless && ActiveVless is { } vless)
             {
                 if (!string.IsNullOrWhiteSpace(vless.TunConfigPath))
                 {
@@ -325,7 +333,7 @@ public sealed partial class MainWindow : Window
         {
             var item = items[index];
             var (text, brush) = GetPingResult(item.IsVless, item.Name);
-            profileRows[index].Update(item.IsVless == IsVless && SameName(item.Name, activeName), item.Protocol, text, brush);
+            profileRows[index].Update(selectedAmneziaKey is null && item.IsVless == IsVless && SameName(item.Name, activeName), item.Protocol, text, brush);
         }
 
         var russian = UiText.Language == UiLanguage.Russian;
@@ -336,8 +344,8 @@ public sealed partial class MainWindow : Window
             .Concat(profiles.Vless.Select(profile => profile.Subscription).OfType<SubscriptionInfo>())
             .DistinctBy(info => info.Id).OrderBy(info => info.Host, StringComparer.OrdinalIgnoreCase).ThenBy(info => info.Id);
         var groups = new List<ProfileGroup>();
-        if (members.TryGetValue(string.Empty, out var local))
-            groups.Add(new ProfileGroup("", russian ? "Локальные серверы" : "Local servers", "", !collapsedGroups.Contains(""), local, []));
+        if (members.TryGetValue(string.Empty, out var local) || profiles.LocalAmneziaKeys.Length != 0)
+            groups.Add(new ProfileGroup("", russian ? "Локальные серверы" : "Local servers", "", !collapsedGroups.Contains(""), local ?? [], profiles.LocalAmneziaKeys));
         foreach (var info in subscriptions)
         {
             var keys = profiles.Subscriptions.GetValueOrDefault(info.Id)?.ProtectedAmneziaKeys ?? [];
@@ -444,6 +452,12 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePingResult()
     {
+        if (selectedAmneziaKey is not null)
+        {
+            PingResultText.Text = "—";
+            PingResultText.ClearValue(TextBlock.ForegroundProperty);
+            return;
+        }
         var activeName = ActiveName;
         var (text, brush) = pingQueue?.Any(item => item.IsVless == IsVless && SameName(item.Name, activeName)) == true
             ? (L("Pinging"), (Brush?)null)
@@ -465,7 +479,7 @@ public sealed partial class MainWindow : Window
         var stopping = connected && connectionCancellation?.IsCancellationRequested == true;
         var available = !busy && !transitioning && !closing;
         var editable = !connected && available;
-        var canToggle = available && !stopping && (connected || ActiveName is not null);
+        var canToggle = available && !stopping && (connected || selectedAmneziaKey is not null || ActiveName is not null);
 
         updatingControls = true;
         try
@@ -477,9 +491,11 @@ public sealed partial class MainWindow : Window
             updatingControls = false;
         }
 
-        StatusText.Text = stopping || busy || transitioning ? L("Working") : L(connected ? "Connected" : "Disconnected");
+        StatusText.Text = amneziaConnection is not null && connected
+            ? $"{L(amneziaReady && !stopping ? "Connected" : "Working")} · AmneziaWG · {amneziaConnection}"
+            : stopping || busy || transitioning ? L("Working") : L(connected ? "Connected" : "Disconnected");
         ConnectionSwitch.IsEnabled = canToggle;
-        ModeCombo.IsEnabled = editable && ActiveName is not null;
+        ModeCombo.IsEnabled = editable && selectedAmneziaKey is null && ActiveName is not null;
         ProfileList.IsItemClickEnabled = available;
         AddProfileButton.IsEnabled = editable;
         ImportProfileButton.IsEnabled = editable;
@@ -491,7 +507,7 @@ public sealed partial class MainWindow : Window
         RestartAsAdminButton.IsEnabled = editable && !Administrator;
         ElevationRestartButton.IsEnabled = RestartAsAdminButton.IsEnabled;
         CheckSshButton.IsEnabled = available;
-        PingButton.IsEnabled = ActiveName is not null && !pinging && !busy && !closing;
+        PingButton.IsEnabled = selectedAmneziaKey is null && ActiveName is not null && !pinging && !busy && !closing;
         PingAllButton.IsEnabled = profileRows.Length != 0 && !pinging && !busy && !closing;
         UpdateProfileActions();
         tray.Update(L("OpenApp"), StatusText.Text, L(connected ? "Disconnect" : "Connect"), L("Exit"), canToggle);
@@ -515,7 +531,7 @@ public sealed partial class MainWindow : Window
     {
         if (closing || connectionTask is not null || transitioning || busy || activeDialog is not null ||
             !profileRows.Contains(item) ||
-            (item.IsVless == IsVless && SameName(item.Name, ActiveName)))
+            (selectedAmneziaKey is null && item.IsVless == IsVless && SameName(item.Name, ActiveName)))
         {
             return;
         }
@@ -540,6 +556,7 @@ public sealed partial class MainWindow : Window
 
     private void SelectProfile(bool isVless, string name)
     {
+        selectedAmneziaKey = null;
         if (isVless)
         {
             profiles.SelectedVless = name;
@@ -864,7 +881,7 @@ public sealed class ProfileGroup(string id, string title, string usage, bool exp
     public Visibility RefreshVisibility => Id.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public Visibility KeysVisibility => isExpanded && Keys.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string[] Keys => keys;
-    public string CopyKeysLabel => UiText.Language == UiLanguage.Russian ? $"Скопировать ключи Amnezia ({keys.Length})" : $"Copy Amnezia keys ({keys.Length})";
+    public string AmneziaLabel => $"AmneziaWG ({keys.Length})";
     public string Id => id;
     public string Title => title;
     public string Usage => usage;

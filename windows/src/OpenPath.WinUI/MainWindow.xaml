@@ -186,8 +186,8 @@
                                                         ToolTipService.ToolTip="{x:Bind RefreshLabel}" AutomationProperties.Name="{x:Bind RefreshLabel}">
                                                     <SymbolIcon Symbol="Refresh" />
                                                 </Button>
-                                                <Button Grid.Row="1" Grid.ColumnSpan="2" Margin="12,2" Click="CopyAmneziaClicked"
-                                                        Visibility="{x:Bind KeysVisibility, Mode=OneWay}" Content="{x:Bind CopyKeysLabel}" />
+                                                <Button Grid.Row="1" Grid.ColumnSpan="2" Margin="12,2" Click="AmneziaProfilesClicked"
+                                                        Visibility="{x:Bind KeysVisibility, Mode=OneWay}" Content="{x:Bind AmneziaLabel}" />
                                                 </Grid>
                                             </DataTemplate>
                                         </GroupStyle.HeaderTemplate>

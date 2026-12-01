@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
     <Compile Include="../../../shared/SingBoxProfileImporter.cs" Link="Shared/SingBoxProfileImporter.cs" />
     <EmbeddedResource Include="..\..\dependencies.json" LogicalName="OpenPath.Dependencies.Manifest.json" />
     <EmbeddedResource Include="ExclusionData/*.json" LogicalName="OpenPath.ExclusionData.%(Filename).json" />

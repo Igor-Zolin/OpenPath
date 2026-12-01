@@ -18,6 +18,12 @@ public sealed partial class MainWindow
 
     private Task ChangeConnectionAsync(bool connect)
     {
+        if (connect && selectedAmneziaKey is { } key)
+            return RunActionAsync(() =>
+            {
+                StartAmnezia(AmneziaWgConfig.Parse(ProfileStore.UnprotectPassword(key)), key);
+                return Task.CompletedTask;
+            });
         var target = connect ? profileRows.FirstOrDefault(item => item.IsActive) : null;
         if (connect && target is null)
         {
@@ -130,6 +136,8 @@ public sealed partial class MainWindow
         {
             if (ReferenceEquals(connectionTask, running))
             {
+                amneziaConnection = null;
+                amneziaReady = false;
                 connectionTask = null;
                 connectionCancellation = null;
                 if (!closing)

@@ -26,6 +26,7 @@ internal sealed class DesktopProfiles
     public string Theme { get; set; } = "System";
     public string Language { get; set; } = "English";
     public string CloseBehavior { get; set; } = "Ask";
+    public string[] LocalAmneziaKeys { get; set; } = [];
     public Dictionary<string, SavedSubscription> Subscriptions { get; set; } = [];
     public List<SshProfile> Ssh { get; set; } = [];
     public List<VlessProfile> Vless { get; set; } = [];

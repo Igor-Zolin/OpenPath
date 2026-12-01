@@ -45,9 +45,13 @@ public sealed partial class MainWindow
         AddProfileButton.Flyout = CreateProfileMenu(
             "AddSshConfig", () => EditSshProfileAsync(null),
             "AddVlessConfig", () => EditVlessProfileAsync(null));
-        ImportProfileButton.Flyout = CreateProfileMenu(
+        var importMenu = CreateProfileMenu(
             "ImportSshConfig", () => RunOperationAsync(ImportSshProfilesAsync),
             "VlessImport", ImportVlessLinkAsync);
+        var awg = new MenuFlyoutItem { Text = "AmneziaWG (.conf / vpn://)" };
+        awg.Click += async (_, _) => await RunActionAsync(ImportAmneziaAsync);
+        importMenu.Items.Add(awg);
+        ImportProfileButton.Flyout = importMenu;
     }
 
     private MenuFlyout CreateProfileMenu(
@@ -462,25 +466,110 @@ public sealed partial class MainWindow
         });
     }
 
-    private void CopyAmneziaClicked(object sender, RoutedEventArgs args)
+    private async Task ImportAmneziaAsync()
+    {
+        var form = new StackPanel { Spacing = 10 };
+        if (AmneziaWgTunnel.FindEngine() is null)
+            form.Children.Add(new HyperlinkButton
+            {
+                Content = UiText.Language == UiLanguage.Russian ? "Скачать AmneziaWG для Windows" : "Download AmneziaWG for Windows",
+                NavigateUri = new Uri("https://github.com/amnezia-vpn/amneziawg-windows-client/releases/latest")
+            });
+        var field = AddDialogTextBox(form, "vpn:// / .conf");
+        field.AcceptsReturn = true;
+        var feedback = CreateDialogFeedback();
+        var name = "AmneziaWG";
+        form.Children.Add(CreateDialogAction(UiText.Language == UiLanguage.Russian ? "Открыть .conf" : "Open .conf", feedback, async () =>
+        {
+            var path = await PickDialogFileAsync("AmneziaWG", ".conf");
+            if (path is null) return;
+            if (new FileInfo(path).Length > AmneziaWgConfig.MaxBytes) throw new InvalidDataException("Configuration is too large.");
+            field.Text = await File.ReadAllTextAsync(path);
+            name = Path.GetFileNameWithoutExtension(path);
+        }));
+        var value = await ShowFormAsync("AmneziaWG", form, feedback, L("Import"), () =>
+        {
+            var input = DialogRequired(field);
+            var config = AmneziaWgConfig.Parse(input, name);
+            return input.StartsWith("vpn://", StringComparison.OrdinalIgnoreCase) ? input : $"# OpenPath-Name: {config.Name}\n{config.Config}";
+        });
+        if (value is null) return;
+        if (profiles.LocalAmneziaKeys.Any(key => ProfileStore.UnprotectPassword(key) == value)) return;
+        var previous = profiles.LocalAmneziaKeys;
+        profiles.LocalAmneziaKeys = [.. previous, ProfileStore.ProtectPassword(value)];
+        if (!Save()) profiles.LocalAmneziaKeys = previous;
+        Refresh();
+    }
+
+    private void AmneziaProfilesClicked(object sender, RoutedEventArgs args)
     {
         if (sender is not Button { DataContext: ProfileGroup group } button) return;
         var menu = new MenuFlyout();
         for (var i = 0; i < group.Keys.Length; i++)
         {
             var key = group.Keys[i];
-            var item = new MenuFlyoutItem { Text = $"Amnezia {i + 1}" };
-            item.Click += async (_, _) => await RunActionAsync(() =>
+            var label = $"Amnezia {i + 1}";
+            AmneziaWgConfig? config = null;
+            string? problem = null;
+            try { config = AmneziaWgConfig.Parse(ProfileStore.UnprotectPassword(key), label); }
+            catch (Exception error) { problem = error.Message; }
+            var item = new MenuFlyoutSubItem { Text = config?.Name ?? label };
+            var connect = new MenuFlyoutItem { Text = L("Connect"), IsEnabled = connectionTask is null && !busy && !transitioning };
+            connect.Click += async (_, _) => await RunActionAsync(() =>
+            {
+                if (config is null) throw new InvalidDataException(problem);
+                StartAmnezia(config, key);
+                return Task.CompletedTask;
+            });
+            item.Items.Add(connect);
+            var copy = new MenuFlyoutItem { Text = UiText.Language == UiLanguage.Russian ? "Скопировать" : "Copy" };
+            copy.Click += async (_, _) => await RunActionAsync(() =>
             {
                 var data = new DataPackage();
                 data.SetText(ProfileStore.UnprotectPassword(key));
                 Clipboard.SetContent(data);
-                Notify(UiText.Language == UiLanguage.Russian ? "Ключ скопирован." : "Key copied.");
                 return Task.CompletedTask;
             });
+            item.Items.Add(copy);
+            if (group.Id.Length == 0)
+            {
+                var remove = new MenuFlyoutItem { Text = L("Delete"), IsEnabled = connectionTask is null };
+                remove.Click += (_, _) =>
+                {
+                    var previous = profiles.LocalAmneziaKeys;
+                    profiles.LocalAmneziaKeys = previous.Where(entry => entry != key).ToArray();
+                    if (!Save()) profiles.LocalAmneziaKeys = previous;
+                    Refresh();
+                };
+                item.Items.Add(remove);
+            }
             menu.Items.Add(item);
         }
         menu.ShowAt(button);
+    }
+
+    private void StartAmnezia(AmneziaWgConfig config, string key)
+    {
+        if (closing || busy || transitioning || connectionTask is not null) return;
+        if (AmneziaWgTunnel.FindEngine() is null)
+            throw new InvalidOperationException(UiText.Language == UiLanguage.Russian
+                ? "Установите официальный AmneziaWG для Windows и повторите подключение."
+                : "Install the official AmneziaWG for Windows and reconnect.");
+        if (!Administrator) throw new InvalidOperationException(L("ElevationRequired"));
+        var lifetime = new CancellationTokenSource();
+        connectionCancellation = lifetime;
+        selectedAmneziaKey = key;
+        amneziaConnection = config.Name;
+        amneziaReady = false;
+        Notice.IsOpen = false;
+        connectionTask = Task.Run(() => AmneziaWgTunnel.RunAsync(config, () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (connectionCancellation != lifetime || closing) return;
+            amneziaReady = true;
+            UpdateConnectionControls();
+        }), lifetime.Token));
+        _ = ObserveConnectionAsync(connectionTask, lifetime);
+        Refresh();
     }
 
     private async Task ImportVlessProfilesAsync(string value, CancellationToken cancellation, bool refresh = false, bool notify = false)

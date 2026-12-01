@@ -13,6 +13,7 @@ if (args.Contains("--catalog-child"))
 
 await WindowsReleaseTests.RunAsync();
 await SubscriptionImportTests.RunAsync();
+AmneziaWgTests.Run();
 if (args.Contains("--vless-import-only"))
 {
     return;
