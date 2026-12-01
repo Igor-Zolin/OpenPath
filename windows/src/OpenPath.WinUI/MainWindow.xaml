@@ -182,7 +182,7 @@
                                                         </StackPanel>
                                                     </Grid>
                                                 </Button>
-                                                <Button Grid.Column="1" Click="RefreshSubscriptionClicked" Visibility="{x:Bind RefreshVisibility}"
+                                                <Button Grid.Column="1" Click="RefreshSubscriptionClicked" IsEnabled="{x:Bind CanRefresh, Mode=OneWay}" Visibility="{x:Bind RefreshVisibility}"
                                                         ToolTipService.ToolTip="{x:Bind RefreshLabel}" AutomationProperties.Name="{x:Bind RefreshLabel}">
                                                     <SymbolIcon Symbol="Refresh" />
                                                 </Button>

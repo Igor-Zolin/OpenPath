@@ -355,6 +355,8 @@ public sealed partial class MainWindow : Window
         if (replaceRows || !profileGroups.Select(g => g.Layout).SequenceEqual(groups.Select(g => g.Layout)))
         {
             profileGroups = groups.ToArray();
+            foreach (var group in profileGroups)
+                group.SetRefreshing(subscriptionDownloads.ContainsKey(group.Id));
             groupedProfiles.Source = profileGroups;
             ProfileList.ItemsSource = groupedProfiles.View;
             var highlighted = selected is null
@@ -497,8 +499,8 @@ public sealed partial class MainWindow : Window
         ConnectionSwitch.IsEnabled = canToggle;
         ModeCombo.IsEnabled = editable && selectedAmneziaKey is null && ActiveName is not null;
         ProfileList.IsItemClickEnabled = available;
-        AddProfileButton.IsEnabled = editable;
-        ImportProfileButton.IsEnabled = editable;
+        AddProfileButton.IsEnabled = available;
+        ImportProfileButton.IsEnabled = available;
         ExclusionSettingsButton.IsEnabled = available;
         FragmentationSettingsButton.IsEnabled = available;
         InstallDependenciesButton.IsEnabled = editable;
@@ -571,6 +573,7 @@ public sealed partial class MainWindow : Window
 
     private void EnsureActiveProfile()
     {
+        if (selectedAmneziaKey is not null) return;
         if (ActiveName is not null)
         {
             if (IsVless && ActiveVless is { } active)
@@ -823,12 +826,14 @@ public sealed partial class MainWindow : Window
 
         closing = true;
         updateCancellation.Cancel();
+        subscriptionShutdown.Cancel();
         operationCancellation?.Cancel();
         pingCancellation?.Cancel();
         transitionCancellation?.Cancel();
         connectionCancellation?.Cancel();
         activeDialog?.Hide();
-        await WaitForWorkAsync(connectionTask, operationTask, pingTask, transitionTask);
+        await WaitForWorkAsync([connectionTask, operationTask, pingTask, transitionTask, .. subscriptionDownloads.Values]);
+        subscriptionShutdown.Dispose();
 
         tray.Dispose();
         session.Dispose();
@@ -878,6 +883,13 @@ public sealed class ProfileGroup(string id, string title, string usage, bool exp
     private bool isExpanded = expanded;
     public event PropertyChangedEventHandler? PropertyChanged;
     public string RefreshLabel => UiText.Language == UiLanguage.Russian ? "Обновить подписку" : "Refresh subscription";
+    public bool CanRefresh { get; private set; } = true;
+    internal void SetRefreshing(bool value)
+    {
+        if (CanRefresh == !value) return;
+        CanRefresh = !value;
+        PropertyChanged?.Invoke(this, new(nameof(CanRefresh)));
+    }
     public Visibility RefreshVisibility => Id.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public Visibility KeysVisibility => isExpanded && Keys.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string[] Keys => keys;

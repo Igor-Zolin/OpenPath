@@ -310,7 +310,7 @@ public sealed partial class MainWindow
 
     private void UpdateEditedProfileSelection(ProfileItem? original, string name, bool isVless)
     {
-        if (original?.IsActive == true || ActiveName is null)
+        if (original?.IsActive == true || (selectedAmneziaKey is null && ActiveName is null))
         {
             SelectProfile(isVless, name);
         }
@@ -358,7 +358,10 @@ public sealed partial class MainWindow
         var value = await ShowFormAsync(L("VlessImport"), form, feedback, L("Import"), () => DialogRequired(link));
         if (value is not null)
         {
-            await RunOperationAsync(cancellation => ImportVlessProfilesAsync(value, cancellation));
+            if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
+                await DownloadSubscriptionAsync(SubscriptionInfo.GetId(uri), uri.Host, value, refresh: false);
+            else
+                await RunOperationAsync(cancellation => ImportVlessProfilesAsync(value, cancellation));
         }
     }
 
@@ -385,7 +388,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        foreach (var profile in imported)
+        var activeSsh = connectionTask is not null && selectedAmneziaKey is null && !IsVless ? ActiveSsh : null;
+        var candidates = imported.Where(p => !SameName(p.Name, activeSsh?.Name)).ToArray();
+        foreach (var profile in candidates)
         {
             var index = profiles.Ssh.FindIndex(existing => SameName(existing.Name, profile.Name));
             if (index < 0)
@@ -412,31 +417,54 @@ public sealed partial class MainWindow
         }
 
         EnsureActiveProfile();
-        if (RefreshEditedProfiles(false, imported[0].Name))
+        if (RefreshEditedProfiles(false, candidates.FirstOrDefault()?.Name))
         {
-            Notify(string.Format(L("SshProfilesImported"), imported.Count), InfoBarSeverity.Success);
+            var message = string.Format(L("SshProfilesImported"), candidates.Length);
+            if (candidates.Length != imported.Count)
+                message += UiText.Language == UiLanguage.Russian ? " Активный профиль пропущен." : " Skipped the active profile.";
+            Notify(message, InfoBarSeverity.Success);
         }
     }
+
+    private readonly CancellationTokenSource subscriptionShutdown = new();
+    private readonly Dictionary<string, Task> subscriptionDownloads = [];
 
     private async void CheckSubscriptionsOnStartup(object sender, RoutedEventArgs args)
     {
         Root.Loaded -= CheckSubscriptionsOnStartup;
-        if (profiles.Subscriptions.Count == 0) return;
-        await RunOperationAsync(async cancellation =>
+        foreach (var saved in profiles.Subscriptions.Values.ToArray())
         {
-            foreach (var saved in profiles.Subscriptions.Values.ToArray())
+            if (closing) break;
+            try
             {
-                cancellation.ThrowIfCancellationRequested();
-                try
-                {
-                    await ImportVlessProfilesAsync(ProfileStore.UnprotectPassword(saved.ProtectedUrl), cancellation, refresh: true);
-                }
-                catch (Exception error) when (!cancellation.IsCancellationRequested)
-                {
-                    ReportError(new InvalidOperationException($"{saved.Info.Host}: {error.Message}"));
-                }
+                await DownloadSubscriptionAsync(saved.Info.Id, saved.Info.Host,
+                    ProfileStore.UnprotectPassword(saved.ProtectedUrl), refresh: true);
             }
-        });
+            catch (Exception error) { ReportError(error); }
+        }
+    }
+
+    private async Task DownloadSubscriptionAsync(string id, string host, string url, bool refresh, bool notify = false)
+    {
+        if (closing || subscriptionDownloads.ContainsKey(id)) return;
+        var token = subscriptionShutdown.Token;
+        var download = ImportVlessProfilesAsync(url, token, refresh, notify, backgroundDownload: true);
+        subscriptionDownloads.Add(id, download);
+        SetRefreshing(true);
+        try { await download; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) { ReportError(new InvalidOperationException($"{host}: {error.Message}")); }
+        finally
+        {
+            subscriptionDownloads.Remove(id);
+            if (!closing) SetRefreshing(false);
+        }
+
+        void SetRefreshing(bool value)
+        {
+            var group = profileGroups.FirstOrDefault(g => g.Id == id);
+            group?.SetRefreshing(value);
+        }
     }
 
     private async void RefreshSubscriptionClicked(object sender, RoutedEventArgs args)
@@ -462,7 +490,7 @@ public sealed partial class MainWindow
                 });
             }
             if (url is not null)
-                await RunOperationAsync(token => ImportVlessProfilesAsync(url, token, refresh: true, notify: true));
+                await DownloadSubscriptionAsync(group.Id, group.Title, url, refresh: true, notify: true);
         });
     }
 
@@ -572,10 +600,15 @@ public sealed partial class MainWindow
         Refresh();
     }
 
-    private async Task ImportVlessProfilesAsync(string value, CancellationToken cancellation, bool refresh = false, bool notify = false)
+    private async Task ImportVlessProfilesAsync(string value, CancellationToken cancellation, bool refresh = false, bool notify = false, bool backgroundDownload = false)
     {
         const int port = 2080;
         var imported = await SingBoxProfileImporter.ImportLinkAsync(value, store.ConfigDirectory, port, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        // An editor or a connection switch can hold a reference into the old profile list.
+        // Delay only the merge while that foreground operation owns it.
+        while (backgroundDownload && (transitioning || activeDialog is not null || busy))
+            await Task.Delay(100, cancellation);
         cancellation.ThrowIfCancellationRequested();
         var before = profiles.Vless;
         var previousSelection = profiles.SelectedVless;
@@ -609,7 +642,7 @@ public sealed partial class MainWindow
                 existing?.SingBoxPath, current, pair.Name));
         }
 
-        if (connectionTask is not null && IsVless && current is not null && ActiveVless is { } active &&
+        if (connectionTask is not null && selectedAmneziaKey is null && IsVless && current is not null && ActiveVless is { } active &&
             active.Subscription?.Id == current.Id && !updated.Any(p => SameName(p.Name, active.Name) &&
                 SameName(p.TunConfigPath, active.TunConfigPath) && SameName(p.SystemProxyConfigPath, active.SystemProxyConfigPath)))
             throw new InvalidOperationException(UiText.Language == UiLanguage.Russian
