@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 
 namespace OpenPath.WinUI;
 
@@ -57,6 +58,15 @@ public sealed partial class MainWindow
             ["TestAllLatency"] = ("Test all", "Проверить все"),
             ["PingAllComplete"] = ("Profile latency checks complete.", "Проверка задержки профилей завершена."),
             ["LatencyProgress"] = ("Testing latency for {0} of {1} profiles…", "Проверка задержки профилей: {0} из {1}…"),
+            ["AddManually"] = ("Add manually", "Добавить вручную"),
+            ["Clipboard"] = ("Clipboard", "Буфер обмена"),
+            ["ClipboardEmpty"] = ("The clipboard contains no configuration text.", "В буфере обмена нет текста конфигурации."),
+            ["ClipboardUnknown"] = ("Unrecognized profile. Copy a VLESS key, a subscription URL, an AmneziaWG key or configuration, or an OpenSSH configuration.", "Формат не распознан. Скопируйте ключ VLESS, ссылку подписки, ключ или конфигурацию AmneziaWG либо конфигурацию OpenSSH."),
+            ["ProfileProtocol"] = ("Protocol", "Протокол"),
+            ["SshConfigMissing"] = ("Select an existing SSH configuration file.", "Выберите существующий файл конфигурации SSH."),
+            ["EntryMethod"] = ("Entry method", "Способ добавления"),
+            ["ManualEntry"] = ("Enter manually", "Ввести вручную"),
+            ["KeyOrSubscription"] = ("Key or subscription", "Ключ или подписка"),
             ["AddProfile"] = ("Add profile", "Добавить профиль"),
             ["Import"] = ("Import", "Импортировать"),
             ["Edit"] = ("Edit", "Изменить"),
@@ -108,7 +118,8 @@ public sealed partial class MainWindow
 
         HomeTitle.Text = L("Connection");
         ConnectionLabel.Text = L("ConnectionStatus");
-        ModeLabel.Text = L("RoutingMode");
+        AutomationProperties.SetName(ModeCombo, L("RoutingMode"));
+        ToolTipService.SetToolTip(ModeCombo, L("RoutingMode"));
         ModeCombo.PlaceholderText = L("NoProfile");
         PingLabel.Text = L("Latency");
         PingButton.Content = L("TestLatency");
@@ -118,10 +129,10 @@ public sealed partial class MainWindow
         ProfilesTitle.Text = L("Profiles");
         ProfilesEmptyText.Text = L("NoProfiles");
         AddProfileButton.Content = L("AddProfile");
-        ImportProfileButton.Content = L("Import");
+        ManualProfileItem.Text = L("AddManually");
+        ClipboardProfileItem.Text = L("Clipboard");
         EditProfileButton.Content = L("Edit");
         DeleteProfileButton.Content = L("Delete");
-        UpdateProfileMenus();
 
         LogsTitle.Text = L("Logs");
         ClearLogsButton.Content = L("ClearLogs");

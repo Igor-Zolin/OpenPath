@@ -40,33 +40,6 @@ public sealed partial class MainWindow
         }
     }
 
-    private void UpdateProfileMenus()
-    {
-        AddProfileButton.Flyout = CreateProfileMenu(
-            "AddSshConfig", () => EditSshProfileAsync(null),
-            "AddVlessConfig", () => EditVlessProfileAsync(null));
-        var importMenu = CreateProfileMenu(
-            "ImportSshConfig", () => RunOperationAsync(ImportSshProfilesAsync),
-            "VlessImport", ImportVlessLinkAsync);
-        var awg = new MenuFlyoutItem { Text = "AmneziaWG (.conf / vpn://)" };
-        awg.Click += async (_, _) => await RunActionAsync(ImportAmneziaAsync);
-        importMenu.Items.Add(awg);
-        ImportProfileButton.Flyout = importMenu;
-    }
-
-    private MenuFlyout CreateProfileMenu(
-        string sshLabel, Func<Task> sshAction, string vlessLabel, Func<Task> vlessAction)
-    {
-        var ssh = new MenuFlyoutItem { Text = L(sshLabel) };
-        ssh.Click += async (_, _) => await RunActionAsync(sshAction);
-        var vless = new MenuFlyoutItem { Text = L(vlessLabel) };
-        vless.Click += async (_, _) => await RunActionAsync(vlessAction);
-        var menu = new MenuFlyout();
-        menu.Items.Add(ssh);
-        menu.Items.Add(vless);
-        return menu;
-    }
-
     private async void ProfileRowDoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
     {
         if (sender is FrameworkElement { DataContext: ProfileItem profile } && CanConnectProfile(profile))
@@ -113,17 +86,16 @@ public sealed partial class MainWindow
 
     private Task EditProfileAsync(ProfileItem? item) => item switch
     {
-        { IsVless: true } when CanEditProfile(item) => EditVlessProfileAsync(item),
-        { IsVless: false } when CanEditProfile(item) => EditSshProfileAsync(item),
+        { IsVless: true } when CanEditProfile(item) => ShowProfileEditorAsync(item, BuildVlessForm),
+        { IsVless: false } when CanEditProfile(item) => ShowProfileEditorAsync(item, BuildSshForm),
         _ => Task.CompletedTask
     };
 
-    private async Task EditSshProfileAsync(ProfileItem? item)
+    private ProfileForm BuildSshForm(ProfileItem? item, InfoBar feedback)
     {
         var index = item is null ? -1 : profiles.Ssh.FindIndex(profile => SameName(profile.Name, item.Name));
         var existing = index < 0 ? new SshProfile { User = Environment.UserName } : profiles.Ssh[index];
         var form = new StackPanel { Spacing = 12 };
-        var feedback = CreateDialogFeedback();
         var name = AddDialogTextBox(form, L("ProfileName"), existing.Name);
         var host = AddDialogTextBox(form, L("Host"), existing.Host);
         var user = AddDialogTextBox(form, L("User"), existing.User);
@@ -154,7 +126,9 @@ public sealed partial class MainWindow
         var tunAddress = AddDialogTextBox(advanced, L("TunAddress"), existing.TunAddress);
         var dns = AddDialogTextBox(advanced, "DNS", existing.DnsServer);
 
-        var edited = await ShowFormAsync(L(item is null ? "AddProfile" : "Edit"), form, feedback, L("Save"), () =>
+        return ProfileForm.Create(form, Validate, Apply);
+
+        SshProfile Validate()
         {
             var newName = DialogRequired(name);
             ValidateProfileName(newName, item, profiles.Ssh.Select(profile => profile.Name));
@@ -184,31 +158,29 @@ public sealed partial class MainWindow
                 TunAddress = DialogOptional(tunAddress) ?? "192.168.123.1",
                 DnsServer = DialogOptional(dns) ?? "1.1.1.1"
             };
-        });
-        if (edited is null)
-        {
-            return;
         }
 
-        if (index < 0)
+        void Apply(SshProfile edited)
         {
-            profiles.Ssh.Add(edited);
-        }
-        else
-        {
-            profiles.Ssh[index] = edited;
-            sshLatency.Remove(existing.Name);
-        }
+            if (index < 0)
+            {
+                profiles.Ssh.Add(edited);
+            }
+            else
+            {
+                profiles.Ssh[index] = edited;
+                sshLatency.Remove(existing.Name);
+            }
 
-        CompleteProfileEdit(item, edited.Name, isVless: false);
+            CompleteProfileEdit(item, edited.Name, isVless: false);
+        }
     }
 
-    private async Task EditVlessProfileAsync(ProfileItem? item)
+    private ProfileForm BuildVlessForm(ProfileItem? item, InfoBar feedback)
     {
         var index = item is null ? -1 : profiles.Vless.FindIndex(profile => SameName(profile.Name, item.Name));
         var existing = index < 0 ? new VlessProfile(string.Empty, null, null) : profiles.Vless[index];
         var form = new StackPanel { Spacing = 12 };
-        var feedback = CreateDialogFeedback();
         var name = AddDialogTextBox(form, L("ProfileName"), existing.Name);
         var originalSettings = ReadEditableVlessSettings(existing);
         var readSettings = originalSettings is null ? null : AddVlessSettingsEditor(form, originalSettings);
@@ -238,7 +210,9 @@ public sealed partial class MainWindow
         var port = AddDialogTextBox(files, L("LocalProxyPort"), existing.SystemProxyPort.ToString());
         var executable = AddDialogFileBox(files, L("SingBoxExecutable"), existing.SingBoxPath, feedback, ".exe");
 
-        var revision = await ShowFormAsync(L(item is null ? "AddProfile" : "Edit"), form, feedback, L("Save"), () =>
+        return ProfileForm.Create(form, Validate, Apply);
+
+        VlessConfigRevision Validate()
         {
             var newName = DialogRequired(name);
             ValidateProfileName(newName, item, profiles.Vless.Select(profile => profile.Name));
@@ -266,44 +240,43 @@ public sealed partial class MainWindow
                 editedProfile = editedProfile with { Subscription = existing.Subscription };
             return VlessConfigEditor.CreateRevision(editedProfile, originalSettings, readSettings?.Invoke(),
                 index >= 0 && proxyPath is not null ? existing.SystemProxyPort : null);
-        });
-        if (revision is null)
-        {
-            return;
         }
 
-        var edited = revision.Profile;
-        var previousSelection = (profiles.SelectedSsh, profiles.SelectedVless, profiles.Mode);
-        if (index < 0)
+        void Apply(VlessConfigRevision revision)
         {
-            profiles.Vless.Add(edited);
-        }
-        else
-        {
-            profiles.Vless[index] = edited;
-        }
+            var edited = revision.Profile;
+            var previousSelection = (profiles.SelectedSsh, profiles.SelectedVless, profiles.Mode);
+            if (index < 0)
+            {
+                profiles.Vless.Add(edited);
+            }
+            else
+            {
+                profiles.Vless[index] = edited;
+            }
 
-        UpdateEditedProfileSelection(item, edited.Name, isVless: true);
-        if (Save())
-        {
-            vlessLatency.Remove(existing.Name);
-            InvalidateProtocolLabels();
-            Refresh();
-            HighlightProfile(isVless: true, edited.Name);
-            return;
-        }
+            UpdateEditedProfileSelection(item, edited.Name, isVless: true);
+            if (Save())
+            {
+                vlessLatency.Remove(existing.Name);
+                InvalidateProtocolLabels();
+                Refresh();
+                HighlightProfile(isVless: true, edited.Name);
+                return;
+            }
 
-        if (index < 0)
-        {
-            profiles.Vless.RemoveAt(profiles.Vless.Count - 1);
-        }
-        else
-        {
-            profiles.Vless[index] = existing;
-        }
+            if (index < 0)
+            {
+                profiles.Vless.RemoveAt(profiles.Vless.Count - 1);
+            }
+            else
+            {
+                profiles.Vless[index] = existing;
+            }
 
-        (profiles.SelectedSsh, profiles.SelectedVless, profiles.Mode) = previousSelection;
-        VlessConfigRevision.Discard(revision.Files);
+            (profiles.SelectedSsh, profiles.SelectedVless, profiles.Mode) = previousSelection;
+            VlessConfigRevision.Discard(revision.Files);
+        }
     }
 
     private void ValidateProfileName(string name, ProfileItem? item, IEnumerable<string> names)
@@ -352,48 +325,33 @@ public sealed partial class MainWindow
         return saved;
     }
 
-    private async Task ImportVlessLinkAsync()
+    private ProfileForm BuildLinkForm(InfoBar feedback)
     {
         var form = new StackPanel { Spacing = 12 };
-        var feedback = CreateDialogFeedback();
         form.Children.Add(new TextBlock { Text = L("VlessHelp"), TextWrapping = TextWrapping.Wrap });
         var link = AddDialogTextBox(form, L("VlessLink"));
-        form.Children.Add(CreateDialogAction(L("ImportFromClipboard"), feedback, async () =>
+        return new ProfileForm(form, () =>
         {
-            var clipboard = Clipboard.GetContent();
-            if (clipboard.Contains(StandardDataFormats.Text))
-            {
-                link.Text = await clipboard.GetTextAsync();
-            }
-        }));
+            var value = DialogRequired(link);
+            return () => ImportLinkAsync(value);
+        });
 
-        var value = await ShowFormAsync(L("VlessImport"), form, feedback, L("Import"), () => DialogRequired(link));
-        if (value is not null)
-        {
-            if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
-                await DownloadSubscriptionAsync(SubscriptionInfo.GetId(uri), uri.Host, value, refresh: false);
-            else
-                await RunOperationAsync(cancellation => ImportVlessProfilesAsync(value, cancellation));
-        }
     }
 
-    private async Task ImportSshProfilesAsync(CancellationToken cancellation)
+    private Task ImportLinkAsync(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+            ? DownloadSubscriptionAsync(SubscriptionInfo.GetId(uri), uri.Host, value, refresh: false)
+            : RunOperationAsync(cancellation => ImportVlessProfilesAsync(value, cancellation));
+
+    private async Task ImportSshProfilesAsync(string path, CancellationToken cancellation)
     {
-        var picker = new FileOpenPicker(AppWindow.Id) { Title = L("ImportSshConfig") };
-        var sshDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh");
-        if (Directory.Exists(sshDirectory))
-        {
-            picker.SuggestedStartFolder = sshDirectory;
-        }
-
-        var selected = await picker.PickSingleFileAsync();
-        if (selected is null)
-        {
-            return;
-        }
-
-        var imported = await Task.Run(() => ProfileStore.ReadOpenSshConfig(selected.Path), cancellation);
+        var imported = await Task.Run(() => ProfileStore.ReadOpenSshConfig(path), cancellation);
         cancellation.ThrowIfCancellationRequested();
+        ApplySshImport(imported);
+    }
+
+    private void ApplySshImport(IReadOnlyList<SshProfile> imported)
+    {
         if (imported.Count == 0)
         {
             Notify(L("NoSshProfilesFound"), InfoBarSeverity.Warning);
@@ -506,12 +464,11 @@ public sealed partial class MainWindow
         });
     }
 
-    private async Task ImportAmneziaAsync()
+    private ProfileForm BuildAmneziaForm(InfoBar feedback)
     {
         var form = new StackPanel { Spacing = 10 };
         var field = AddDialogTextBox(form, "vpn:// / .conf");
         field.AcceptsReturn = true;
-        var feedback = CreateDialogFeedback();
         var name = "AmneziaWG";
         form.Children.Add(CreateDialogAction(UiText.Language == UiLanguage.Russian ? "Открыть .conf" : "Open .conf", feedback, async () =>
         {
@@ -521,13 +478,17 @@ public sealed partial class MainWindow
             field.Text = await File.ReadAllTextAsync(path);
             name = Path.GetFileNameWithoutExtension(path);
         }));
-        var value = await ShowFormAsync("AmneziaWG", form, feedback, L("Import"), () =>
-        {
-            var input = DialogRequired(field);
-            var config = AmneziaWgConfig.Parse(input, name);
-            return input.StartsWith("vpn://", StringComparison.OrdinalIgnoreCase) ? input : $"# OpenPath-Name: {config.Name}\n{config.Config}";
-        });
-        if (value is null) return;
+        return ProfileForm.Create(form, () => ValidateAmneziaInput(DialogRequired(field), name), AddAmneziaProfile);
+    }
+
+    private static string ValidateAmneziaInput(string input, string name)
+    {
+        var config = AmneziaWgConfig.Parse(input, name);
+        return input.StartsWith("vpn://", StringComparison.OrdinalIgnoreCase) ? input : $"# OpenPath-Name: {config.Name}\n{config.Config}";
+    }
+
+    private void AddAmneziaProfile(string value)
+    {
         if (profiles.LocalAmneziaKeys.Any(key => ProfileStore.UnprotectPassword(key) == value)) return;
         var previous = profiles.LocalAmneziaKeys;
         profiles.LocalAmneziaKeys = [.. previous, ProfileStore.ProtectPassword(value)];
@@ -827,7 +788,7 @@ public sealed partial class MainWindow
     private sealed record FragmentationDraft(SingBoxTlsFragmentOptions? Options);
 
     private async Task<T?> ShowFormAsync<T>(
-        string title, StackPanel form, InfoBar feedback, string primaryButtonText, Func<T> validate, bool wide = false) where T : class
+        string title, StackPanel form, InfoBar feedback, string primaryButtonText, Func<T> validate, bool wide = false, FrameworkElement? header = null) where T : class
     {
         var scroll = new ScrollViewer
         {
@@ -846,6 +807,13 @@ public sealed partial class MainWindow
             Children = { feedback, scroll }
         };
         Grid.SetRow(scroll, 1);
+        if (header is not null)
+        {
+            content.RowDefinitions.Insert(0, new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(feedback, 1);
+            Grid.SetRow(scroll, 2);
+            content.Children.Add(header);
+        }
         var dialog = CreateDialog(title, content, primaryButtonText);
         if (wide)
         {
@@ -867,8 +835,28 @@ public sealed partial class MainWindow
             }
         };
 
-        var result = await ShowDialogAsync(dialog);
-        return result == ContentDialogResult.Primary && !closing ? value : null;
+        void SizeProfileForm()
+        {
+            // Leave room for the dialog title, action buttons and window margins.
+            content.Width = Math.Clamp(Root.ActualWidth - 108, 0, 440);
+            content.Height = Math.Clamp(Root.ActualHeight - 208, 0, 380);
+        }
+
+        void OnWindowSizeChanged(object sender, SizeChangedEventArgs args) => SizeProfileForm();
+        if (header is not null)
+        {
+            SizeProfileForm();
+            Root.SizeChanged += OnWindowSizeChanged;
+        }
+        try
+        {
+            var result = await ShowDialogAsync(dialog);
+            return result == ContentDialogResult.Primary && !closing ? value : null;
+        }
+        finally
+        {
+            if (header is not null) Root.SizeChanged -= OnWindowSizeChanged;
+        }
     }
 
     private static InfoBar CreateDialogFeedback() => new()

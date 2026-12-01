@@ -267,13 +267,11 @@ sing-box run -c C:\path\to\config.json
 
 To import a VLESS TLS or REALITY profile in the desktop app:
 
-1. On the Home page, open `Import` and select the VLESS entry.
-2. Paste a full `vless://...` share link or an HTTP(S) subscription URL. You can also import either from the clipboard.
-3. The generated TUN and System Proxy configs are saved under `%LOCALAPPDATA%\OpenPath\configs`.
-4. Select the imported profile and its TUN or System Proxy routing mode.
-5. Turn on the connection switch.
+1. Copy a full `vless://...` key or HTTP(S) subscription URL and choose **Add profile → Clipboard** on the Home page. OpenPath detects the format and imports it immediately. The same action accepts AmneziaWG keys, AmneziaWG configuration text and OpenSSH host entries.
+2. To enter the link yourself, choose **Add profile → Add manually → VLESS → Key or subscription**, paste it and confirm.
+3. Select the imported server and choose TUN or System Proxy beside the connection switch, then turn the switch on. Generated configs are saved under `%LOCALAPPDATA%\OpenPath\configs`.
 
-Subscriptions can return a plain text or Base64 list with one link per line. The app imports supported VLESS TCP profiles with TLS or REALITY and reports skipped entries in the log. The desktop app groups servers by subscription, shows provider-reported usage and expiry, and refreshes saved subscriptions at startup or when you click the refresh button. For a subscription imported with an earlier version, enter its original URL once when prompted. OpenPath includes its own Windows tunnel service built from the upstream AmneziaWG Go modules and ships the matching Wintun driver library. Run OpenPath as administrator to connect. Select an AmneziaWG server in the local or subscription group and use the main connection switch. Standalone AmneziaWG `.conf` files and `vpn://` keys can also be added through **Import → AmneziaWG**. Keys must contain an embedded AmneziaWG configuration. For account or provisioning keys, export a native AmneziaWG configuration from the provider.
+Subscriptions can return a plain text or Base64 list with one link per line. The app imports supported VLESS TCP profiles with TLS or REALITY and reports skipped entries in the log. The desktop app groups servers by subscription, shows provider-reported usage and expiry, and refreshes saved subscriptions at startup or when you click the refresh button. For a subscription imported with an earlier version, enter its original URL once when prompted. OpenPath includes its own Windows tunnel service built from the upstream AmneziaWG Go modules and ships the matching Wintun driver library. Run OpenPath as administrator to connect. Select an AmneziaWG server in the local or subscription group and use the main connection switch. Standalone AmneziaWG `.conf` files and `vpn://` keys can also be added through **Add profile → Add manually → AmneziaWG**. Keys must contain an embedded AmneziaWG configuration. For account or provisioning keys, export a native AmneziaWG configuration from the provider.
 
 For VLESS TUN, open `Tunneling` and choose `Manage exclusions` to configure traffic that must use the normal network connection. The list is saved across application and computer restarts, and applies to every VLESS TUN profile. The app applies temporary `direct` route rules at launch (and local DNS routing for domain and application rules), without modifying the selected sing-box JSON file.
 

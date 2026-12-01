@@ -538,7 +538,6 @@ public sealed partial class MainWindow : Window
         ModeCombo.IsEnabled = editable && selectedAmneziaKey is null && ActiveName is not null;
         ProfileList.IsItemClickEnabled = available;
         AddProfileButton.IsEnabled = available;
-        ImportProfileButton.IsEnabled = available;
         ExclusionSettingsButton.IsEnabled = available;
         FragmentationSettingsButton.IsEnabled = available;
         InstallDependenciesButton.IsEnabled = editable;

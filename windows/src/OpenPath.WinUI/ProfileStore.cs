@@ -463,7 +463,9 @@ internal sealed class ProfileStore
         profiles.DirectRules = SingBoxConfigDirectRules.Normalize(profiles.DirectRules).ToList();
     }
 
-    public static IReadOnlyList<SshProfile> ReadOpenSshConfig(string path)
+    public static IReadOnlyList<SshProfile> ReadOpenSshConfig(string path) => ParseOpenSshConfig(File.ReadLines(path));
+
+    public static IReadOnlyList<SshProfile> ParseOpenSshConfig(IEnumerable<string> lines)
     {
         var profiles = new List<SshProfile>();
         var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -494,7 +496,7 @@ internal sealed class ProfileStore
             options.Clear();
         }
 
-        foreach (var rawLine in File.ReadLines(path))
+        foreach (var rawLine in lines)
         {
             var line = rawLine.Split('#', 2)[0].Trim();
             var separator = line.IndexOfAny([' ', '\t', '=']);
