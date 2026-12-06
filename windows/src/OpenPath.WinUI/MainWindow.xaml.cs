@@ -22,7 +22,9 @@ public sealed partial class MainWindow : Window
     private readonly TunnelSession session = new();
     private readonly BoundedLogBuffer logs = new();
     private readonly DispatcherQueueTimer logTimer;
-    private string? pendingLogRender;
+    private readonly Queue<int> renderedLogLines = new();
+    private LogColor? logForeground;
+    private bool logRenderStale;
     private readonly Dictionary<string, int?> amneziaLatency = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int?> sshLatency = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int?> vlessLatency = new(StringComparer.OrdinalIgnoreCase);
@@ -96,8 +98,10 @@ public sealed partial class MainWindow : Window
         ClearLogsButton.Click += (_, _) =>
         {
             logs.Clear();
-            pendingLogRender = string.Empty;
-            FlushLogs();
+            renderedLogLines.Clear();
+            logForeground = null;
+            logRenderStale = false;
+            LogBox.Inlines.Clear();
         };
         ToggleLogsButton.Click += (_, _) =>
         {
@@ -181,7 +185,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, (string Name, string Protocol)> amneziaLabels = new();
     private string? amneziaConnection;
     private bool amneziaReady;
-    private bool Administrator => TunnelSession.IsWindowsAdministrator();
+    private bool Administrator { get; } = TunnelSession.IsWindowsAdministrator();
 
     private void AttachWindowScaleHandler(object sender, RoutedEventArgs args)
     {
@@ -693,27 +697,52 @@ public sealed partial class MainWindow : Window
 
     private void FlushLogs()
     {
-        if (logs.TryDrain(out var text))
+        var changed = logs.TryDrain(out var appended, out var trimmed);
+        if (LogsPage.Visibility != Visibility.Visible)
         {
-            pendingLogRender = text;
+            logRenderStale |= changed;
+            return;
         }
 
-        if (LogsPage.Visibility != Visibility.Visible || pendingLogRender is not { } logText)
+        if (!changed && !logRenderStale)
         {
             return;
         }
 
-        pendingLogRender = null;
-        LogBox.Inlines.Clear();
-        foreach (var segment in AnsiLogText.Parse(logText))
+        var inlines = LogBox.Inlines;
+        if (logRenderStale)
         {
-            var run = new Run { Text = segment.Text };
-            if (segment.Foreground is { } color)
+            inlines.Clear();
+            renderedLogLines.Clear();
+            logForeground = null;
+            appended = logs.GetSnapshot();
+            trimmed = 0;
+            logRenderStale = false;
+        }
+
+        for (; trimmed > 0; trimmed--)
+        {
+            for (var count = renderedLogLines.Dequeue(); count > 0; count--)
             {
-                run.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, color.Red, color.Green, color.Blue));
+                inlines.RemoveAt(0);
+            }
+        }
+
+        foreach (var line in appended)
+        {
+            var runs = AnsiLogText.Parse(line + Environment.NewLine, logForeground, out logForeground);
+            foreach (var segment in runs)
+            {
+                var run = new Run { Text = segment.Text };
+                if (segment.Foreground is { } color)
+                {
+                    run.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, color.Red, color.Green, color.Blue));
+                }
+
+                inlines.Add(run);
             }
 
-            LogBox.Inlines.Add(run);
+            renderedLogLines.Enqueue(runs.Count);
         }
 
         LogScroll.UpdateLayout();

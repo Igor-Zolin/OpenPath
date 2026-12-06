@@ -79,34 +79,60 @@ public sealed class BoundedLogBuffer
         }
     }
 
-    public bool TryDrain(out string text)
+    public bool TryDrain(out IReadOnlyList<string> appended, out int trimmed)
     {
         lock (gate)
         {
+            appended = [];
+            trimmed = 0;
             if (pendingLines.Count == 0 && droppedPendingLines == 0)
             {
-                text = string.Empty;
                 return false;
             }
 
+            var lines = new List<string>(pendingLines.Count + 1);
             while (pendingLines.Count > 0)
             {
-                visibleLines.Add(pendingLines.Dequeue());
+                lines.Add(pendingLines.Dequeue());
             }
 
             if (droppedPendingLines > 0)
             {
-                visibleLines.Add($"[{DateTime.Now:HH:mm:ss}] Log throttled: dropped {droppedPendingLines} older lines because output is too fast.");
+                lines.Add($"[{DateTime.Now:HH:mm:ss}] Log throttled: dropped {droppedPendingLines} older lines because output is too fast.");
                 droppedPendingLines = 0;
             }
 
+            var previousCount = visibleLines.Count;
+            visibleLines.AddRange(lines);
             if (visibleLines.Count > maxLines)
             {
-                visibleLines.RemoveRange(0, visibleLines.Count - maxLines);
+                var overflow = visibleLines.Count - maxLines;
+                visibleLines.RemoveRange(0, overflow);
+                trimmed = Math.Min(overflow, previousCount);
+                lines.RemoveRange(0, overflow - trimmed);
             }
 
-            text = string.Join(Environment.NewLine, visibleLines) + Environment.NewLine;
+            appended = lines;
             return true;
+        }
+    }
+
+    public bool TryDrain(out string text)
+    {
+        lock (gate)
+        {
+            text = TryDrain(out _, out _)
+                ? string.Join(Environment.NewLine, visibleLines) + Environment.NewLine
+                : string.Empty;
+            return text.Length != 0;
+        }
+    }
+
+    public IReadOnlyList<string> GetSnapshot()
+    {
+        lock (gate)
+        {
+            return visibleLines.ToArray();
         }
     }
 

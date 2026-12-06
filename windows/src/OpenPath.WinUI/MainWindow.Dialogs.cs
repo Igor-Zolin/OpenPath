@@ -402,23 +402,35 @@ public sealed partial class MainWindow
     private async void CheckSubscriptionsOnStartup(object sender, RoutedEventArgs args)
     {
         Root.Loaded -= CheckSubscriptionsOnStartup;
-        foreach (var saved in profiles.Subscriptions.Values.ToArray())
+        foreach (var batch in profiles.Subscriptions.Values.ToArray().Chunk(MaxConcurrentBackgroundJobs))
         {
             if (closing) break;
+            var previousRefresh = Task.CompletedTask;
+            foreach (var saved in batch)
+            {
+                previousRefresh = RefreshSavedAsync(saved, previousRefresh);
+            }
+
+            await previousRefresh;
+        }
+
+        async Task RefreshSavedAsync(SavedSubscription saved, Task previousRefresh)
+        {
             try
             {
                 await DownloadSubscriptionAsync(saved.Info.Id, saved.Info.Host,
-                    ProfileStore.UnprotectPassword(saved.ProtectedUrl), refresh: true);
+                    ProfileStore.UnprotectPassword(saved.ProtectedUrl), refresh: true, previousRefresh: previousRefresh);
             }
             catch (Exception error) { ReportError(error); }
+            finally { await previousRefresh; }
         }
     }
 
-    private async Task DownloadSubscriptionAsync(string id, string host, string url, bool refresh, bool notify = false)
+    private async Task DownloadSubscriptionAsync(string id, string host, string url, bool refresh, bool notify = false, Task? previousRefresh = null)
     {
         if (closing || subscriptionDownloads.ContainsKey(id)) return;
         var token = subscriptionShutdown.Token;
-        var download = ImportVlessProfilesAsync(url, token, refresh, notify, backgroundDownload: true);
+        var download = ImportVlessProfilesAsync(url, token, refresh, notify, backgroundDownload: true, previousRefresh: previousRefresh);
         subscriptionDownloads.Add(id, download);
         SetRefreshing(true);
         try { await download; }
@@ -497,10 +509,12 @@ public sealed partial class MainWindow
         Refresh();
     }
 
-    private async Task ImportVlessProfilesAsync(string value, CancellationToken cancellation, bool refresh = false, bool notify = false, bool backgroundDownload = false)
+    private async Task ImportVlessProfilesAsync(string value, CancellationToken cancellation, bool refresh = false, bool notify = false,
+        bool backgroundDownload = false, Task? previousRefresh = null)
     {
         const int port = 2080;
         var imported = await SingBoxProfileImporter.ImportLinkAsync(value, store.ConfigDirectory, port, cancellation);
+        if (previousRefresh is not null) await previousRefresh.WaitAsync(cancellation);
         cancellation.ThrowIfCancellationRequested();
         // An editor or a connection switch can hold a reference into the old profile list.
         // Delay only the merge while that foreground operation owns it.

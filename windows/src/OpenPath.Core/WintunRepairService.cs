@@ -145,10 +145,10 @@ public sealed class WintunRepairService
         }
 
         process.Start();
-        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = await process.StandardError.ReadToEndAsync(cancellationToken);
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);
-        return new CommandResult(process.ExitCode, output, error);
+        return new CommandResult(process.ExitCode, await output, await error);
     }
 
     private static bool IsAdministrator()

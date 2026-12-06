@@ -104,16 +104,18 @@ public sealed class TunnelSession : IDisposable
         var sshPath = ResolveExecutable("ssh") ?? throw new InvalidOperationException("OpenSSH client was not found in PATH.");
         using var process = CreateProcess(sshPath, ["-V"]);
         process.Start();
-        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = await process.StandardError.ReadToEndAsync(cancellationToken);
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);
+        var outputText = await output;
+        var errorText = await error;
 
         if (process.ExitCode != 0)
         {
-            throw new InvalidOperationException($"ssh -V failed with code {process.ExitCode}: {(string.IsNullOrWhiteSpace(error) ? output : error).Trim()}");
+            throw new InvalidOperationException($"ssh -V failed with code {process.ExitCode}: {(string.IsNullOrWhiteSpace(errorText) ? outputText : errorText).Trim()}");
         }
 
-        return $"ssh: {sshPath}{Environment.NewLine}{(string.IsNullOrWhiteSpace(output) ? error : output).Trim()}";
+        return $"ssh: {sshPath}{Environment.NewLine}{(string.IsNullOrWhiteSpace(outputText) ? errorText : outputText).Trim()}";
     }
 
     public async Task<int> RunSocksAsync(ConnectConfig config, CancellationToken cancellationToken = default)
@@ -187,6 +189,7 @@ public sealed class TunnelSession : IDisposable
             {
                 throw new InvalidOperationException("Route mode requires running OpenPath as Administrator on Windows because tun2socks must create or open a Wintun adapter.");
             }
+
 
             var conflictingTunRoute = await DetectConflictingTunRouteAsync(linkedShutdown.Token);
             if (conflictingTunRoute is not null && config.ApplyNetwork)
@@ -982,9 +985,11 @@ public sealed class TunnelSession : IDisposable
     {
         using var process = CreateProcess("netsh", arguments);
         process.Start();
-        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = await process.StandardError.ReadToEndAsync(cancellationToken);
+        var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);
+        var output = await outputTask;
+        var error = await errorTask;
 
         var combinedOutput = (string.IsNullOrWhiteSpace(error) ? output : error).Trim();
         if (process.ExitCode != 0 && throwOnError)
@@ -1035,12 +1040,14 @@ public sealed class TunnelSession : IDisposable
             detections.Add("winws.exe process");
         }
 
-        foreach (var serviceName in new[] { "zapret", "WinDivert", "WinDivert14" })
+        var serviceNames = new[] { "zapret", "WinDivert", "WinDivert14" };
+        var states = await Task.WhenAll(serviceNames
+            .Select(serviceName => TryGetServiceStateAsync(serviceName, cancellationToken)));
+        for (var index = 0; index < serviceNames.Length; index++)
         {
-            var serviceState = await TryGetServiceStateAsync(serviceName, cancellationToken);
-            if (serviceState is not null)
+            if (states[index] is { } serviceState)
             {
-                detections.Add($"{serviceName} service is {serviceState}");
+                detections.Add($"{serviceNames[index]} service is {serviceState}");
             }
         }
 
@@ -1151,10 +1158,10 @@ public sealed class TunnelSession : IDisposable
     {
         using var process = CreateProcess(fileName, arguments);
         process.Start();
-        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = await process.StandardError.ReadToEndAsync(cancellationToken);
+        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);
-        return new CommandResult(process.ExitCode, output, error);
+        return new CommandResult(process.ExitCode, await output, await error);
     }
 
     private void PrintManualNetworkCommands()

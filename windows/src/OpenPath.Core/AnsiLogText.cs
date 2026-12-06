@@ -14,15 +14,17 @@ public static partial class AnsiLogText
         0x939AA5, 0xFF9398, 0xC0DAA2, 0xFFE2A6, 0xA5C3FF, 0xDAB2FF, 0xA8E5ED, 0xFFFFFF
     ];
 
-    public static IEnumerable<LogTextRun> Parse(string text)
+    public static IEnumerable<LogTextRun> Parse(string text) => Parse(text, null, out _);
+
+    public static IReadOnlyList<LogTextRun> Parse(string text, LogColor? foreground, out LogColor? trailingForeground)
     {
-        LogColor? foreground = null;
+        var runs = new List<LogTextRun>();
         var position = 0;
         foreach (Match sequence in EscapeSequence().Matches(text))
         {
             if (sequence.Index > position)
             {
-                yield return new LogTextRun(text[position..sequence.Index], foreground);
+                runs.Add(new LogTextRun(text[position..sequence.Index], foreground));
             }
 
             var end = sequence.Index + sequence.Length;
@@ -36,8 +38,11 @@ public static partial class AnsiLogText
 
         if (position < text.Length)
         {
-            yield return new LogTextRun(text[position..], foreground);
+            runs.Add(new LogTextRun(text[position..], foreground));
         }
+
+        trailingForeground = foreground;
+        return runs;
     }
 
     private static LogColor? ReadForeground(string sequence, LogColor? foreground)

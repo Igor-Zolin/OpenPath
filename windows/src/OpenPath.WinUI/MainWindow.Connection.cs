@@ -9,6 +9,8 @@ namespace OpenPath.WinUI;
 
 public sealed partial class MainWindow
 {
+    private const int MaxConcurrentBackgroundJobs = 3;
+
     private CancellationTokenSource? pingCancellation;
     private Task? pingTask;
     private IReadOnlyList<ProfileItem>? pingQueue;
@@ -333,60 +335,70 @@ public sealed partial class MainWindow
     private async Task MeasureQueueAsync(IReadOnlyList<ProfileItem> queue, CancellationToken cancellation)
     {
         var bundledExecutable = new Lazy<string?>(() => dependencies.Check().SingBoxPath);
-        for (var index = 0; index < queue.Count; index++)
+        using var gate = new SemaphoreSlim(MaxConcurrentBackgroundJobs);
+        var measured = 0;
+        await Task.WhenAll(queue.Select(MeasureOneAsync));
+
+        async Task MeasureOneAsync(ProfileItem profile)
         {
-            cancellation.ThrowIfCancellationRequested();
-            if (queue.Count > 1)
-            {
-                Notify(string.Format(L("LatencyProgress"), index + 1, queue.Count));
-            }
-
-            var profile = queue[index];
-            var source = FindPingProfile(profile);
-            if (source is null)
-            {
-                continue;
-            }
-
-            var results = PingResults(profile);
-            var key = profile.AmneziaKey ?? profile.Name;
+            await gate.WaitAsync(cancellation);
             try
             {
-                var hintMode = vlessMode;
-                var elapsed = await Task.Run(() => source switch
+                if (queue.Count > 1)
                 {
-                    VlessProfile vless => MeasureVlessLatencyAsync(vless, hintMode, bundledExecutable, cancellation),
-                    SshProfile ssh => SshLatencyTester.MeasureAsync(ssh.Host, ssh.SshPort, cancellation),
-                    string protectedKey => MeasureAmneziaLatencyAsync(protectedKey, cancellation),
-                    _ => throw new InvalidOperationException()
-                }, cancellation);
-                var milliseconds = Math.Max(1, (int)Math.Round(elapsed.TotalMilliseconds));
-                if (ReferenceEquals(source, FindPingProfile(profile)))
-                {
-                    results[key] = milliseconds;
+                    Notify(string.Format(L("LatencyProgress"), ++measured, queue.Count));
                 }
 
-                logs.Enqueue($"{profile.Name}: {UiText.Format("PingResult", milliseconds)}");
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellation.IsCancellationRequested)
-            {
-                var message = $"{profile.Name}: {exception.Message}";
-                logs.Enqueue(message);
-                if (ReferenceEquals(source, FindPingProfile(profile)))
+                var source = FindPingProfile(profile);
+                if (source is null)
                 {
-                    results[key] = null;
-                    if (queue.Count == 1)
+                    return;
+                }
+
+                var results = PingResults(profile);
+                var key = profile.AmneziaKey ?? profile.Name;
+                try
+                {
+                    var hintMode = vlessMode;
+                    var elapsed = await Task.Run(() => source switch
                     {
-                        Notify(message, InfoBarSeverity.Error);
+                        VlessProfile vless => MeasureVlessLatencyAsync(vless, hintMode, bundledExecutable, cancellation),
+                        SshProfile ssh => SshLatencyTester.MeasureAsync(ssh.Host, ssh.SshPort, cancellation),
+                        string protectedKey => MeasureAmneziaLatencyAsync(protectedKey, cancellation),
+                        _ => throw new InvalidOperationException()
+                    }, cancellation);
+                    var milliseconds = Math.Max(1, (int)Math.Round(elapsed.TotalMilliseconds));
+                    if (ReferenceEquals(source, FindPingProfile(profile)))
+                    {
+                        results[key] = milliseconds;
+                    }
+
+                    logs.Enqueue($"{profile.Name}: {UiText.Format("PingResult", milliseconds)}");
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellation.IsCancellationRequested)
+                {
+                    var message = $"{profile.Name}: {exception.Message}";
+                    logs.Enqueue(message);
+                    if (ReferenceEquals(source, FindPingProfile(profile)))
+                    {
+                        results[key] = null;
+                        if (queue.Count == 1)
+                        {
+                            Notify(message, InfoBarSeverity.Error);
+                        }
                     }
                 }
-            }
 
-            if (ReferenceEquals(source, FindPingProfile(profile)))
+                if (ReferenceEquals(source, FindPingProfile(profile)))
+                {
+                    var (text, brush) = GetPingResult(profile);
+                    profileRows.FirstOrDefault(row => row.AmneziaKey == profile.AmneziaKey && row.IsVless == profile.IsVless && SameName(row.Name, profile.Name))
+                        ?.UpdateLatency(text, brush);
+                }
+            }
+            finally
             {
-                var (text, brush) = GetPingResult(profile);
-                profileRows.FirstOrDefault(row => row.AmneziaKey == profile.AmneziaKey && row.IsVless == profile.IsVless && SameName(row.Name, profile.Name))
-                    ?.UpdateLatency(text, brush);
+                gate.Release();
             }
         }
     }

@@ -110,7 +110,9 @@ public static class SingBoxProfileImporter
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("http" or "https"))
         {
-            return new SingBoxImportResult([ImportVlessUriPair(value, outputDirectory, listenPort)], 0);
+            var pair = await Task.Run(() => ImportVlessUriPair(value, outputDirectory, listenPort), cancellation)
+                .ConfigureAwait(false);
+            return new SingBoxImportResult([pair], 0);
         }
 
         string content;
@@ -135,7 +137,8 @@ public static class SingBoxProfileImporter
             throw new TimeoutException("The subscription download timed out.");
         }
 
-        var imported = ImportSubscriptionContent(content, outputDirectory, listenPort);
+        var imported = await Task.Run(() => ImportSubscriptionContent(content, outputDirectory, listenPort), cancellation)
+            .ConfigureAwait(false);
         return imported with { Subscription = SubscriptionInfo.Read(uri, headers, imported.Profiles.Count + imported.AmneziaKeys.Count) };
     }
 

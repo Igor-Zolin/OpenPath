@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -23,6 +24,7 @@ public static class SingBoxLatencyTester
     ];
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(6);
+    private static readonly ConcurrentDictionary<int, byte> StartingProbePorts = new();
 
     public static async Task<TimeSpan> MeasureAsync(
         string singBoxPath,
@@ -41,15 +43,22 @@ public static class SingBoxLatencyTester
             throw new FileNotFoundException("VLESS config file was not found.", configPath);
         }
 
-        var localPort = ReserveLoopbackPort();
         var temporaryConfigPath = Path.Combine(Path.GetTempPath(), $"ssh-env-latency-{Guid.NewGuid():N}.json");
         Process? process = null;
         var output = new StringBuilder();
         try
         {
-            File.WriteAllText(temporaryConfigPath, CreateProbeConfig(File.ReadAllText(configPath), localPort));
-            process = StartSingBox(singBoxPath, temporaryConfigPath, output);
-            await WaitForProxyAsync(process, localPort, output, cancellationToken);
+            var localPort = ReserveLoopbackPort(cancellationToken);
+            try
+            {
+                File.WriteAllText(temporaryConfigPath, CreateProbeConfig(File.ReadAllText(configPath), localPort));
+                process = StartSingBox(singBoxPath, temporaryConfigPath, output);
+                await WaitForProxyAsync(process, localPort, output, cancellationToken);
+            }
+            finally
+            {
+                StartingProbePorts.TryRemove(localPort, out _);
+            }
 
             using var handler = new HttpClientHandler
             {
@@ -268,17 +277,18 @@ public static class SingBoxLatencyTester
         }
     }
 
-    private static int ReserveLoopbackPort()
+    private static int ReserveLoopbackPort(CancellationToken cancellationToken)
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        try
+        while (true)
         {
-            return ((IPEndPoint)listener.LocalEndpoint).Port;
-        }
-        finally
-        {
-            listener.Stop();
+            cancellationToken.ThrowIfCancellationRequested();
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            if (StartingProbePorts.TryAdd(port, 0))
+            {
+                return port;
+            }
         }
     }
 
