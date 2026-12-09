@@ -121,7 +121,7 @@ Installed files:
 
 - `tun2socks.exe` v2.6.0, using the baseline AMD64 build on x64 (no AMD64 v3 requirement).
 - `wintun.dll` from the official Wintun ZIP, copied next to `tun2socks.exe`.
-- `sing-box.exe` v1.13.12, pinned to the version used by the existing config importer.
+- `sing-box.exe` v1.14.8, pinned to the version used by the existing config importer.
 
 All three files are placed together in the managed tools directory. Empty,
 truncated, and wrong-architecture binaries are repaired on the next install.

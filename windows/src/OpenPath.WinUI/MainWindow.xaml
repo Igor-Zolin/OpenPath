@@ -147,33 +147,63 @@
                                     <GroupStyle HidesIfEmpty="False">
                                         <GroupStyle.HeaderTemplate>
                                             <DataTemplate x:DataType="local:ProfileGroup">
-                                                <Grid ColumnSpacing="4">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
                                                 <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                                         Margin="0,4" Padding="10,8" Click="ProfileGroupClicked">
                                                     <Grid ColumnSpacing="10">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="20" />
                                                             <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="12" />
-                                                        <StackPanel Grid.Column="1" Spacing="2">
+                                                        <FontIcon Glyph="{x:Bind Chevron, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" />
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                                             <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                             <TextBlock Text="{x:Bind Usage}" Visibility="{x:Bind UsageVisibility}"
                                                                        Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
                                                         </StackPanel>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                            <Button Click="RefreshSubscriptionClicked" IsEnabled="{x:Bind CanRefresh, Mode=OneWay}"
+                                                                    Visibility="{x:Bind RefreshVisibility}"
+                                                                    ToolTipService.ToolTip="{x:Bind RefreshLabel}" AutomationProperties.Name="{x:Bind RefreshLabel}">
+                                                                <SymbolIcon Symbol="Refresh" />
+                                                            </Button>
+                                                            <Button Click="SubscriptionActionsClicked" Visibility="{x:Bind RefreshVisibility}"
+                                                                    ToolTipService.ToolTip="{x:Bind ActionsLabel}" AutomationProperties.Name="{x:Bind ActionsLabel}">
+                                                                <SymbolIcon Symbol="More" />
+                                                            </Button>
+                                                        </StackPanel>
                                                     </Grid>
                                                 </Button>
-                                                <Button Grid.Column="1" Click="RefreshSubscriptionClicked" IsEnabled="{x:Bind CanRefresh, Mode=OneWay}" Visibility="{x:Bind RefreshVisibility}"
-                                                        ToolTipService.ToolTip="{x:Bind RefreshLabel}" AutomationProperties.Name="{x:Bind RefreshLabel}">
-                                                    <SymbolIcon Symbol="Refresh" />
-                                                </Button>
-                                                </Grid>
                                             </DataTemplate>
                                         </GroupStyle.HeaderTemplate>
+                                        <GroupStyle.HeaderContainerStyle>
+                                            <Style TargetType="ListViewHeaderItem">
+                                                <Setter Property="Margin" Value="0,0,0,4" />
+                                                <Setter Property="Padding" Value="0" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="VerticalContentAlignment" Value="Top" />
+                                                <Setter Property="UseSystemFocusVisuals" Value="{StaticResource UseSystemFocusVisuals}" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListViewHeaderItem">
+                                                            <StackPanel Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                                                <Rectangle Stroke="{ThemeResource ListViewHeaderItemDividerStroke}"
+                                                                           StrokeThickness="0.5" Height="1"
+                                                                           HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="14,4" />
+                                                                <ContentPresenter
+                                                                    Margin="{TemplateBinding Padding}"
+                                                                    Content="{TemplateBinding Content}"
+                                                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                    ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                                            </StackPanel>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </GroupStyle.HeaderContainerStyle>
                                     </GroupStyle>
                                 </ListView.GroupStyle>
                                 <ListView.ItemContainerStyle>

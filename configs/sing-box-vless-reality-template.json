@@ -32,8 +32,8 @@
         "utls": { "enabled": true, "fingerprint": "chrome" },
         "reality": {
           "enabled": true,
-          "public_key": "qwertyuiopasdfghjklzxcvbnm1234567890",
-          "short_id": "qwertyuiop123456"
+          "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "short_id": "0123456789abcdef"
         }
       },
       "packet_encoding": "xudp"

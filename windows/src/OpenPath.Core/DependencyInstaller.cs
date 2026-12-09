@@ -169,7 +169,8 @@ public sealed class DependencyInstaller(HttpClient? httpClient = null, string? t
         DependencyPackage package, IProgress<string>? progress, CancellationToken cancellationToken)
     {
         var destination = Path.Combine(ToolsDirectory, package.Binary);
-        if (IsCompatibleBinary(destination))
+        if (IsCompatibleBinary(destination) && (package.Id != "sing-box" ||
+            await MatchesBundledBinaryAsync(package, destination, cancellationToken)))
         {
             progress?.Report($"{package.Binary} is already installed.");
             return;
@@ -231,6 +232,24 @@ public sealed class DependencyInstaller(HttpClient? httpClient = null, string? t
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static async Task<bool> MatchesBundledBinaryAsync(
+        DependencyPackage package, string destination, CancellationToken cancellationToken)
+    {
+        using var bundled = typeof(DependencyInstaller).Assembly.GetManifestResourceStream(
+            "OpenPath.Dependencies." + package.ArchiveName);
+        if (bundled is null) { return true; } // Unbundled development builds retain a valid local tool.
+
+        using var zip = new ZipArchive(bundled, ZipArchiveMode.Read);
+        var entry = zip.GetEntry(package.ArchiveEntry)
+            ?? throw new InvalidDataException($"Archive does not contain {package.ArchiveEntry}.");
+        await using var installed = File.OpenRead(destination);
+        if (installed.Length != entry.Length) { return false; }
+        await using var expected = entry.Open();
+        var installedHash = await SHA256.HashDataAsync(installed, cancellationToken);
+        var expectedHash = await SHA256.HashDataAsync(expected, cancellationToken);
+        return CryptographicOperations.FixedTimeEquals(installedHash, expectedHash);
     }
 
     private async Task InstallNoticesAsync(CancellationToken cancellationToken)

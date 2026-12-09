@@ -43,6 +43,14 @@ try
     Assert(before.SequenceEqual(HashFiles(installer.ToolsDirectory)), "Repeated install changed valid binaries.");
     Console.WriteLine("PASS: offline installation and repeat install with empty PATH and forbidden HTTP");
 
+    // A previous executable can still be a valid PE. Check that the installer does not keep it.
+    var singBoxPath = Path.Combine(installer.ToolsDirectory, "sing-box.exe");
+    using (var file = new FileStream(singBoxPath, FileMode.Append, FileAccess.Write)) { file.WriteByte(0); }
+    Assert(installer.Check().HasSingBox, "The upgrade fixture must still be a valid PE executable.");
+    await installer.InstallAllAsync();
+    Assert(before.SequenceEqual(HashFiles(installer.ToolsDirectory)), "Bundled sing-box did not replace the stale executable.");
+    Console.WriteLine("PASS: offline upgrade replaces a stale but structurally valid sing-box");
+
     // Verify these are executable release binaries, not merely files with the expected names.
     await RunVersionAsync(Path.Combine(installer.ToolsDirectory, "sing-box.exe"), "version");
     await RunVersionAsync(Path.Combine(installer.ToolsDirectory, "tun2socks.exe"), "-version");

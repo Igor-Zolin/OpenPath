@@ -37,20 +37,20 @@
   },
   {
     "id": "sing-box", "architecture": "X64", "binary": "sing-box.exe",
-    "archiveEntry": "sing-box-1.13.12-windows-amd64/sing-box.exe",
-    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.13.12/sing-box-1.13.12-windows-amd64.zip",
-    "sha256": "e93fc531134eb1beb4efa3c74990a24e48456098a31c03b60d5ddf17f223cf98"
+    "archiveEntry": "sing-box-1.14.8-windows-amd64/sing-box.exe",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-windows-amd64.zip",
+    "sha256": "2d92eebbfe43cba7830eabac506309a97bf7ba6b2e8ba54543dc49baf3fb84f6"
   },
   {
     "id": "sing-box", "architecture": "Arm64", "binary": "sing-box.exe",
-    "archiveEntry": "sing-box-1.13.12-windows-arm64/sing-box.exe",
-    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.13.12/sing-box-1.13.12-windows-arm64.zip",
-    "sha256": "e01560b07061fa79e67cb7dc8727ac5e3010fa9f93444ddaf0c014967f52a1b4"
+    "archiveEntry": "sing-box-1.14.8-windows-arm64/sing-box.exe",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-windows-arm64.zip",
+    "sha256": "20dbd31f7e016162159dc2028fb23ca48ac083ad71b7b99d881283093b5b3e9a"
   },
   {
     "id": "sing-box", "architecture": "X86", "binary": "sing-box.exe",
-    "archiveEntry": "sing-box-1.13.12-windows-386/sing-box.exe",
-    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.13.12/sing-box-1.13.12-windows-386.zip",
-    "sha256": "6e0a6e835c2f9b966475de8a7113acf0d81b626102a3f9528ef38cd2a793455b"
+    "archiveEntry": "sing-box-1.14.8-windows-386/sing-box.exe",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-windows-386.zip",
+    "sha256": "c4ef1f4679e9fd7f560da2f6fbe2df729853572808e43013ec89888b4b77e743"
   }
 ]

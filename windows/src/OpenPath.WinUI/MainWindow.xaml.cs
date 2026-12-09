@@ -945,6 +945,7 @@ public sealed class ProfileGroup(string id, string title, string usage, bool exp
     private bool isExpanded = expanded;
     public event PropertyChangedEventHandler? PropertyChanged;
     public string RefreshLabel => UiText.Language == UiLanguage.Russian ? "Обновить подписку" : "Refresh subscription";
+    public string ActionsLabel => UiText.Language == UiLanguage.Russian ? "Действия с подпиской" : "Subscription actions";
     public bool CanRefresh { get; private set; } = true;
     internal void SetRefreshing(bool value)
     {

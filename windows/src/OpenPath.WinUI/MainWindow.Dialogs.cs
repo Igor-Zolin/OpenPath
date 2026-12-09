@@ -398,6 +398,7 @@ public sealed partial class MainWindow
 
     private readonly CancellationTokenSource subscriptionShutdown = new();
     private readonly Dictionary<string, Task> subscriptionDownloads = [];
+    private readonly HashSet<string> deletedSubscriptionIds = new(StringComparer.Ordinal);
 
     private async void CheckSubscriptionsOnStartup(object sender, RoutedEventArgs args)
     {
@@ -476,6 +477,106 @@ public sealed partial class MainWindow
         });
     }
 
+    private void SubscriptionActionsClicked(object sender, RoutedEventArgs args)
+    {
+        if (sender is not Button { DataContext: ProfileGroup group } target || group.Id.Length == 0)
+        {
+            return;
+        }
+
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var delete = new MenuFlyoutItem
+        {
+            Text = L("DeleteSubscription"),
+            Icon = new SymbolIcon(Symbol.Delete),
+            IsEnabled = CanDeleteSubscription(group)
+        };
+        delete.Click += async (_, _) => await RunActionAsync(() => DeleteSubscriptionAsync(group));
+        menu.Items.Add(delete);
+        menu.ShowAt(target);
+    }
+
+    private bool CanDeleteSubscription(ProfileGroup group) =>
+        !busy && !transitioning && !closing && !SubscriptionHostsConnection(group.Id);
+
+    private bool SubscriptionHostsConnection(string id)
+    {
+        if (connectionTask is null)
+        {
+            return false;
+        }
+
+        if (selectedAmneziaKey is { } key)
+        {
+            return profiles.Subscriptions.TryGetValue(id, out var saved) && saved.ProtectedAmneziaKeys.Contains(key);
+        }
+
+        return IsVless && string.Equals(ActiveVless?.Subscription?.Id, id, StringComparison.Ordinal);
+    }
+
+    private async Task DeleteSubscriptionAsync(ProfileGroup group)
+    {
+        var id = group.Id;
+        if (id.Length == 0 || closing || busy || transitioning)
+        {
+            return;
+        }
+
+        var content = new TextBlock
+        {
+            Text = string.Format(L("DeleteSubscriptionQuestion"), group.Title),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var dialog = CreateDialog(L("DeleteSubscription"), content, L("Delete"));
+        dialog.DefaultButton = ContentDialogButton.Close;
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || busy || transitioning || closing)
+        {
+            return;
+        }
+
+        if (SubscriptionHostsConnection(id))
+        {
+            Notify(L("SubscriptionInUse"), InfoBarSeverity.Warning);
+            return;
+        }
+
+        deletedSubscriptionIds.Add(id);
+        var saved = profiles.Subscriptions.GetValueOrDefault(id);
+        var before = profiles.Vless;
+        var previousSelection = (profiles.SelectedSsh, profiles.SelectedVless, profiles.SelectedAmneziaKey, profiles.Mode);
+        var removed = before.Where(profile => profile.Subscription?.Id == id).ToArray();
+        profiles.Subscriptions.Remove(id);
+        profiles.Vless = before.Where(profile => profile.Subscription?.Id != id).ToList();
+        foreach (var profile in removed)
+        {
+            vlessLatency.Remove(profile.Name);
+        }
+
+        if (saved is not null && profiles.SelectedAmneziaKey is { } key && saved.ProtectedAmneziaKeys.Contains(key))
+        {
+            selectedAmneziaKey = null;
+        }
+
+        collapsedGroups.Remove(id);
+        EnsureActiveProfile();
+        InvalidateProtocolLabels();
+        if (Save())
+        {
+            Refresh();
+            Notify(string.Format(L("SubscriptionDeleted"), group.Title), InfoBarSeverity.Success);
+            return;
+        }
+
+        profiles.Vless = before;
+        (profiles.SelectedSsh, profiles.SelectedVless, profiles.SelectedAmneziaKey, profiles.Mode) = previousSelection;
+        if (saved is not null)
+        {
+            profiles.Subscriptions[id] = saved;
+        }
+
+        deletedSubscriptionIds.Remove(id);
+    }
+
     private ProfileForm BuildAmneziaForm(InfoBar feedback)
     {
         var form = new StackPanel { Spacing = 10 };
@@ -525,6 +626,17 @@ public sealed partial class MainWindow
         var previousSelection = profiles.SelectedVless;
         var previousMode = profiles.Mode;
         var current = imported.Subscription;
+        if (current is not null && backgroundDownload && deletedSubscriptionIds.Contains(current.Id))
+        {
+            // The subscription was deleted while this download was in flight.
+            return;
+        }
+
+        if (current is not null && !backgroundDownload)
+        {
+            deletedSubscriptionIds.Remove(current.Id);
+        }
+
         var previous = current is null ? null : profiles.Subscriptions.GetValueOrDefault(current.Id);
         var owned = before.Where(p => p.Subscription?.Id == current?.Id).ToArray();
         var byPath = imported.Profiles.Select(pair => owned.FirstOrDefault(p =>

@@ -39,7 +39,7 @@ foreach ($package in $packages) { Get-VerifiedArchive $package }
 # Keep upstream copyright and license texts with the redistributed executables.
 $licenses = @{
     'tun2socks-LICENSE.txt' = 'https://raw.githubusercontent.com/xjasonlyu/tun2socks/v2.6.0/LICENSE'
-    'sing-box-LICENSE.txt' = 'https://raw.githubusercontent.com/SagerNet/sing-box/v1.13.12/LICENSE'
+    'sing-box-LICENSE.txt' = 'https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.8/LICENSE'
 }
 foreach ($name in $licenses.Keys) {
     $path = Join-Path $bundle $name
@@ -72,8 +72,8 @@ Third-party dependencies distributed without modification:
 tun2socks v2.6.0 (MIT): https://github.com/xjasonlyu/tun2socks/tree/v2.6.0
 Source: https://github.com/xjasonlyu/tun2socks/archive/refs/tags/v2.6.0.zip
 Wintun 0.14.1: https://www.wintun.net/
-sing-box v1.13.12 (GPL-3.0-or-later): https://github.com/SagerNet/sing-box/tree/v1.13.12
-Source: https://github.com/SagerNet/sing-box/archive/refs/tags/v1.13.12.zip
+sing-box v1.14.8 (GPL-3.0-or-later): https://github.com/SagerNet/sing-box/tree/v1.14.8
+Source: https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.8.zip
 
 See the accompanying *-LICENSE.txt files for copyright and license terms.
 '@ | Set-Content -LiteralPath (Join-Path $bundle 'THIRD-PARTY-NOTICES.txt') -Encoding UTF8
