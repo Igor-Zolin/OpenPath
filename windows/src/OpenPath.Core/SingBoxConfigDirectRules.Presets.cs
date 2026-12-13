@@ -68,7 +68,10 @@ public static partial class SingBoxConfigDirectRules
 
     private static bool IsPresetRuleSet(SingBoxDirectRule rule) => rule.Type is "domain_rule_set" or "ip_rule_set";
 
-    private static IReadOnlyList<SingBoxDirectRule> ExpandPresets(JsonObject route, IReadOnlyList<SingBoxDirectRule> rules)
+    private static IReadOnlyList<SingBoxDirectRule> ExpandPresets(
+        JsonObject route,
+        IReadOnlyList<SingBoxDirectRule> rules,
+        Dictionary<string, string>? ruleSetTags = null)
     {
         var expanded = rules.Where(rule => rule.Type != "preset").ToList();
         foreach (var preset in rules.Where(rule => rule.Type == "preset"))
@@ -97,6 +100,12 @@ public static partial class SingBoxConfigDirectRules
 
         void AddRuleSet(string name, string type)
         {
+            if (ruleSetTags is not null && ruleSetTags.TryGetValue(name, out var knownTag))
+            {
+                expanded.Add(new SingBoxDirectRule(type, knownTag));
+                return;
+            }
+
             var sets = GetOrCreateArray(route, "rule_set");
             var baseTag = $"openpath-{name}";
             var tag = baseTag;
@@ -113,6 +122,7 @@ public static partial class SingBoxConfigDirectRules
                 ["tag"] = tag,
                 ["rules"] = JsonNode.Parse(stream)!["rules"]!.DeepClone()
             });
+            ruleSetTags?.TryAdd(name, tag);
             expanded.Add(new SingBoxDirectRule(type, tag));
         }
     }

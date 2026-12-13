@@ -295,6 +295,21 @@ The VLESS TUN runtime config always excludes the local loopback networks `127.0.
 
 Use `Export exclusions` to create a portable JSON file without server credentials. `Import exclusions` validates and merges such a file with the existing rules.
 
+### Routing rules
+
+`Tunneling → Routing rules → Manage rules` holds an ordered list of named rules that can be enabled, edited, reordered and deleted individually. Rules are checked from top to bottom before the exclusions, and the first enabled rule that matches decides the route:
+
+- **Direct connection** sends the traffic outside the tunnel.
+- **Current tunnel** sends it through the connected profile, even when a broader exclusion (for example a whole domain zone or a built-in list) would send it directly.
+- **Block** rejects the connection.
+- **Chosen VLESS server or group** sends it through another saved VLESS server, or through the fastest server of a subscription group (a native sing-box `urltest` group). If that server or group has been removed, the connection is not started until the rule is edited or disabled, so the traffic cannot leave by another route.
+
+Conditions reuse the exclusion types and fall into four groups: destination (domain and subdomains, exact domain, keyword, regular expression, IP/CIDR, built-in lists), application (`.exe` name), destination port or range, and protocol (TCP/UDP). Values inside one group are alternatives. Each rule chooses whether every used group must match or any single condition is enough.
+
+Tunnel and server rules leave private and local addresses to the profile's own defaults unless the rule itself lists a private IP range or the local networks list. Block rules apply exactly as written. An IP/CIDR exclusion is not added to the TUN inbound's `route_exclude_address` when an enabled tunnel, server or block rule could match that address, because such traffic must enter the TUN to be routed or rejected; it stays excluded through its `direct` route rule.
+
+Rules apply to VLESS TUN and VLESS System Proxy, including round-robin balancing. In System Proxy mode only applications that use the Windows proxy settings are affected, IP rules match only connections made by IP address, and exclusions are still not used. Traffic that Windows never sends into the TUN (the directly connected local network, localhost) cannot be redirected or blocked. SSH (SOCKS, tun2socks) and AmneziaWG connections do not use sing-box, so rules are not applied to them. Without enabled rules the runtime configuration is identical to earlier versions. Rules have their own `Import`/`Export` file format; exclusion files are unchanged.
+
 CLI import:
 
 ```powershell
@@ -307,7 +322,7 @@ Notes:
 - Stop Hiddify, other sing-box clients, WireGuard, and similar TUN/VPN clients before starting this mode.
 - TUN configs normally require Administrator rights on Windows.
 - System Proxy mode does not create a TUN adapter. It starts a local sing-box mixed proxy and temporarily enables the current user's Windows proxy settings, then restores them on stop.
-- Exclusion rules are available only in VLESS TUN mode; they do not apply to System Proxy mode.
+- Exclusion rules are available only in VLESS TUN mode; they do not apply to System Proxy mode. Routing rules apply to both modes.
 - Application exclusions use sing-box process matching on Windows. Restart an excluded application if it keeps an already-open connection after the rules change.
 - While a tunnel is active, profiles and modes remain available. A relevant change safely stops the current tunnel and starts it again with the updated settings.
 - This mode relies on the provided sing-box config for protocol choice, DNS, routing, and UDP behavior.

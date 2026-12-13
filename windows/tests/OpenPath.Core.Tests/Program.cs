@@ -22,6 +22,9 @@ if (args.Contains("--vless-import-only"))
 LogTests.Run();
 await ApplicationCatalogTests.RunAsync();
 await LatencyTesterTests.RunAsync();
+await BalancingTests.RunAsync();
+RoutingRulesTests.Run();
+StartupRegistrationTests.Run();
 if (args.Contains("--catalog-only"))
 {
     return;
@@ -56,6 +59,8 @@ try
     await RunVersionAsync(Path.Combine(installer.ToolsDirectory, "tun2socks.exe"), "-version");
     FragmentationTests.Run(root);
     await ExclusionPresetTests.RunAsync(root, path =>
+        RunVersionAsync(Path.Combine(installer.ToolsDirectory, "sing-box.exe"), $"check -c \"{path}\""));
+    await RoutingRulesTests.CheckWithSingBoxAsync(root, path =>
         RunVersionAsync(Path.Combine(installer.ToolsDirectory, "sing-box.exe"), $"check -c \"{path}\""));
 
     File.WriteAllBytes(Path.Combine(installer.ToolsDirectory, "sing-box.exe"), []);

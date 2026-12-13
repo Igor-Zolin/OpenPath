@@ -29,13 +29,24 @@ public sealed record SingBoxConfig(
     string? SingBoxPath,
     string ConfigPath,
     IReadOnlyList<SingBoxDirectRule>? DirectRules = null,
-    SingBoxTlsFragmentOptions? TlsFragmentation = null);
+    SingBoxTlsFragmentOptions? TlsFragmentation = null,
+    SingBoxAdvancedRouting? AdvancedRouting = null);
 
 public sealed record SingBoxSystemProxyConfig(
     string? SingBoxPath,
     string ConfigPath,
     int LocalProxyPort,
-    SingBoxTlsFragmentOptions? TlsFragmentation = null);
+    SingBoxTlsFragmentOptions? TlsFragmentation = null,
+    SingBoxAdvancedRouting? AdvancedRouting = null);
+
+public sealed record BalancedSingBoxConfig(
+    string? SingBoxPath,
+    string ConfigPath,
+    IReadOnlyList<string> ServerConfigPaths,
+    int LocalProxyPort,
+    IReadOnlyList<SingBoxDirectRule>? DirectRules = null,
+    SingBoxTlsFragmentOptions? TlsFragmentation = null,
+    SingBoxAdvancedRouting? AdvancedRouting = null);
 
 public sealed record SingBoxTlsFragmentOptions(
     IReadOnlyList<SingBoxDirectRule> Domains,

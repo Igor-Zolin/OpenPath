@@ -246,6 +246,7 @@ public sealed partial class MainWindow
         {
             var edited = revision.Profile;
             var previousSelection = (profiles.SelectedSsh, profiles.SelectedVless, profiles.Mode);
+            var previousRoutingRules = profiles.RoutingRules;
             if (index < 0)
             {
                 profiles.Vless.Add(edited);
@@ -253,6 +254,7 @@ public sealed partial class MainWindow
             else
             {
                 profiles.Vless[index] = edited;
+                RetargetRoutingRules(existing.Name, edited.Name);
             }
 
             UpdateEditedProfileSelection(item, edited.Name, isVless: true);
@@ -275,6 +277,7 @@ public sealed partial class MainWindow
             }
 
             (profiles.SelectedSsh, profiles.SelectedVless, profiles.Mode) = previousSelection;
+            profiles.RoutingRules = previousRoutingRules;
             VlessConfigRevision.Discard(revision.Files);
         }
     }
@@ -485,6 +488,15 @@ public sealed partial class MainWindow
         }
 
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var balance = new MenuFlyoutItem
+        {
+            Text = L("RoundBalance"),
+            Icon = new SymbolIcon(Symbol.Switch),
+            IsEnabled = CanBalanceSubscription(group)
+        };
+        balance.Click += async (_, _) => await RunActionAsync(() => ConnectBalancedAsync(group));
+        menu.Items.Add(balance);
+        menu.Items.Add(new MenuFlyoutSeparator());
         var delete = new MenuFlyoutItem
         {
             Text = L("DeleteSubscription"),
@@ -494,6 +506,52 @@ public sealed partial class MainWindow
         delete.Click += async (_, _) => await RunActionAsync(() => DeleteSubscriptionAsync(group));
         menu.Items.Add(delete);
         menu.ShowAt(target);
+    }
+
+    private VlessProfile[] BalanceCandidates(string subscriptionId) => profiles.Vless
+        .Where(profile => string.Equals(profile.Subscription?.Id, subscriptionId, StringComparison.Ordinal) &&
+            (ExistingFile(profile.TunConfigPath) is not null || ExistingFile(profile.SystemProxyConfigPath) is not null))
+        .ToArray();
+
+    private bool CanBalanceSubscription(ProfileGroup group) =>
+        !busy && !transitioning && !closing && activeDialog is null && BalanceCandidates(group.Id).Length >= 2;
+
+    private async Task ConnectBalancedAsync(ProfileGroup group)
+    {
+        if (busy || transitioning || closing)
+        {
+            return;
+        }
+
+        var candidates = BalanceCandidates(group.Id);
+        var distinct = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in candidates
+            .Select(profile => ExistingFile(profile.TunConfigPath) ?? ExistingFile(profile.SystemProxyConfigPath))
+            .OfType<string>())
+        {
+            if (SingBoxBalancer.ReadPeerOutbound(path) is { } peer)
+            {
+                distinct.Add(peer.Key);
+            }
+        }
+
+        if (distinct.Count < 2)
+        {
+            Notify(L("BalanceNeedsServers"), InfoBarSeverity.Warning);
+            return;
+        }
+
+        var anchor = connectionTask is null
+            ? candidates.FirstOrDefault(profile => SameName(profile.Name, profiles.SelectedVless)) ?? candidates[0]
+            : candidates.FirstOrDefault(profile => !SameName(profile.Name, ActiveVless?.Name)) ?? candidates[0];
+        var item = profileRows.FirstOrDefault(row => row.AmneziaKey is null && row.IsVless &&
+            string.Equals(row.GroupId, group.Id, StringComparison.Ordinal) && SameName(row.Name, anchor.Name));
+        if (item is null || !CanConnectProfile(item))
+        {
+            return;
+        }
+
+        await TransitionConnectionAsync(item, balanced: true);
     }
 
     private bool CanDeleteSubscription(ProfileGroup group) =>

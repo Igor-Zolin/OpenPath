@@ -286,10 +286,25 @@
                 <ScrollViewer x:Name="TunnelingPage" Grid.Row="1" Visibility="Collapsed">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="TunnelingTitle" Style="{StaticResource TitleTextBlockStyle}" Text="Tunneling" />
+                        <Border Padding="14,10" Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="8">
+                                <ToggleSwitch x:Name="AutoServerSwitch" />
+                                <ToggleSwitch x:Name="FallbackSwitch" />
+                            </StackPanel>
+                        </Border>
                         <StackPanel Spacing="8">
                             <TextBlock x:Name="RoutingLabel" Style="{StaticResource SubtitleTextBlockStyle}" Text="VLESS TUN routing" />
                             <Border Padding="14,10" Style="{StaticResource CardStyle}">
                                 <Button x:Name="ExclusionSettingsButton" Content="Manage exclusions" />
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="RoutingRulesLabel" Style="{StaticResource SubtitleTextBlockStyle}" Text="Routing rules" />
+                            <Border Padding="14,10" Style="{StaticResource CardStyle}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock x:Name="RoutingRulesStatus" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                                    <Button x:Name="RoutingRulesButton" Content="Manage rules" />
+                                </StackPanel>
                             </Border>
                         </StackPanel>
                         <StackPanel Spacing="8">
@@ -356,6 +371,8 @@
                                 <StackPanel Spacing="8">
                                     <TextBlock x:Name="AppVersionLabel" />
                                     <ToggleSwitch x:Name="RequireAdminSwitch" />
+                                    <ToggleSwitch x:Name="StartAtSignInSwitch" />
+                                    <CheckBox x:Name="StartInTrayCheck" Margin="28,0,0,0" />
                                     <Button x:Name="CheckUpdatesButton" Content="Check for updates" />
                                     <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" />
                                     <Button x:Name="DownloadUpdateLink" Visibility="Collapsed" />

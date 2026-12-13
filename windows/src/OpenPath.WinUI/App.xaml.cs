@@ -15,6 +15,10 @@ public partial class App : Application
     {
         window = new MainWindow();
         window.Activate();
+        if (Program.SignInLaunch && window.StartHiddenInTray)
+        {
+            window.HideToTray();
+        }
     }
 
     internal void RestoreWindow() => window?.RestoreWindow();

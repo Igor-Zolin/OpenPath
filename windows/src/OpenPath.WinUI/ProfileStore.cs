@@ -32,7 +32,12 @@ internal sealed class DesktopProfiles
     public List<SshProfile> Ssh { get; set; } = [];
     public List<VlessProfile> Vless { get; set; } = [];
     public List<SingBoxDirectRule> DirectRules { get; set; } = [];
+    public List<SingBoxRoutingRule> RoutingRules { get; set; } = [];
     public SingBoxTlsFragmentOptions? TlsFragmentation { get; set; }
+    public bool AutoSelectServer { get; set; }
+    public bool FallbackEnabled { get; set; }
+    public bool StartOnSignIn { get; set; }
+    public bool StartInTray { get; set; }
 }
 
 internal record SshProfile

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
@@ -282,9 +283,10 @@ public sealed class TunnelSession : IDisposable
                 .ToArray()
                 ?? [];
             var effectiveConfigPath = config.ConfigPath;
-            if (directRules.Length > 0 || config.TlsFragmentation is not null)
+            var advancedRouting = config.AdvancedRouting is { IsActive: true } ? config.AdvancedRouting : null;
+            if (directRules.Length > 0 || config.TlsFragmentation is not null || advancedRouting is not null)
             {
-                runtimeConfig = SingBoxConfigDirectRules.CreateRuntimeConfig(config.ConfigPath, directRules, config.TlsFragmentation);
+                runtimeConfig = SingBoxConfigDirectRules.CreateRuntimeConfig(config.ConfigPath, directRules, config.TlsFragmentation, advancedRouting);
                 effectiveConfigPath = runtimeConfig.ConfigPath;
             }
 
@@ -292,6 +294,8 @@ public sealed class TunnelSession : IDisposable
             {
                 WriteLog($"TUN exclusions/options enabled: {string.Join(", ", directRules.Select(SingBoxConfigDirectRules.Format))}.");
             }
+
+            LogAdvancedRouting(advancedRouting);
 
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && !IsWindowsAdministrator())
             {
@@ -355,9 +359,11 @@ public sealed class TunnelSession : IDisposable
                 throw new InvalidOperationException($"sing-box config file does not exist: {config.ConfigPath}");
             }
 
-            using var runtimeConfig = config.TlsFragmentation is null ? null :
-                SingBoxConfigDirectRules.CreateRuntimeConfig(config.ConfigPath, [], config.TlsFragmentation);
+            var advancedRouting = config.AdvancedRouting is { IsActive: true } ? config.AdvancedRouting : null;
+            using var runtimeConfig = config.TlsFragmentation is null && advancedRouting is null ? null :
+                SingBoxConfigDirectRules.CreateRuntimeConfig(config.ConfigPath, [], config.TlsFragmentation, advancedRouting);
             var effectiveConfigPath = runtimeConfig?.ConfigPath ?? config.ConfigPath;
+            LogAdvancedRouting(advancedRouting);
             ValidateSingBoxSystemProxyConfig(effectiveConfigPath);
             await WarnAboutWinDivertBypassAsync(linkedShutdown.Token);
 
@@ -391,6 +397,165 @@ public sealed class TunnelSession : IDisposable
             }
             finally
             {
+                CompleteSession();
+            }
+        }
+    }
+
+    public async Task<int> RunSingBoxBalancedAsync(BalancedSingBoxConfig config, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        using var sessionLease = sessionRegistry.Acquire();
+        using var linkedShutdown = StartSession(cancellationToken);
+        SingBoxRuntimeConfig? runtimeConfig = null;
+        SocksDispatcher? dispatcher = null;
+        WindowsSystemProxy? systemProxy = null;
+        var temporaryConfigs = new List<string>();
+
+        try
+        {
+            var singBoxPath = config.SingBoxPath ?? ResolveExecutable("sing-box");
+            if (singBoxPath is null)
+            {
+                throw new InvalidOperationException("sing-box was not found. Pass sing-box.exe path, install dependencies, or add it to PATH.");
+            }
+
+            if (!File.Exists(config.ConfigPath))
+            {
+                throw new InvalidOperationException($"sing-box config file does not exist: {config.ConfigPath}");
+            }
+
+            var directRules = config.DirectRules?
+                .Where(rule => !string.IsNullOrWhiteSpace(rule.Type) && !string.IsNullOrWhiteSpace(rule.Value))
+                .ToArray()
+                ?? [];
+            var effectiveFrontPath = config.ConfigPath;
+            var advancedRouting = config.AdvancedRouting is { IsActive: true } ? config.AdvancedRouting : null;
+            if (directRules.Length > 0 || config.TlsFragmentation is not null || advancedRouting is not null)
+            {
+                runtimeConfig = SingBoxConfigDirectRules.CreateRuntimeConfig(config.ConfigPath, directRules, config.TlsFragmentation, advancedRouting);
+                effectiveFrontPath = runtimeConfig.ConfigPath;
+            }
+
+            if (directRules.Length > 0)
+            {
+                WriteLog($"TUN exclusions/options enabled: {string.Join(", ", directRules.Select(SingBoxConfigDirectRules.Format))}.");
+            }
+
+            LogAdvancedRouting(advancedRouting);
+
+            var frontSource = File.ReadAllText(effectiveFrontPath);
+            var frontTun = SingBoxBalancer.HasInbound(frontSource, "tun");
+
+            var peers = new List<SingBoxBalancer.Peer>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in config.ServerConfigPaths.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var peer = SingBoxBalancer.ReadPeerOutbound(path);
+                if (peer is null)
+                {
+                    WriteLog($"Balancing skipped '{Path.GetFileName(path)}': no VLESS outbound was found.");
+                    continue;
+                }
+
+                if (seen.Add(peer.Key))
+                {
+                    peers.Add(peer);
+                }
+            }
+
+            if (peers.Count < 2)
+            {
+                throw new InvalidOperationException("Balancing requires at least two distinct readable VLESS servers.");
+            }
+
+            var username = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+            var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            var backendPorts = ReserveLoopbackPorts(peers.Count, linkedShutdown.Token);
+            dispatcher = SocksDispatcher.Start(backendPorts, username, password, WriteLog);
+            var hubConfigPath = Path.Combine(Path.GetTempPath(), $"ssh-env-balance-hub-{Guid.NewGuid():N}.json");
+            File.WriteAllText(hubConfigPath, SingBoxBalancer.CreateHubConfigJson(
+                peers.Select(peer => peer.Outbound).ToArray(), backendPorts, username, password));
+            temporaryConfigs.Add(hubConfigPath);
+            var frontConfigPath = Path.Combine(Path.GetTempPath(), $"ssh-env-balance-front-{Guid.NewGuid():N}.json");
+            File.WriteAllText(frontConfigPath, SingBoxBalancer.CreateFrontConfigJson(
+                frontSource, dispatcher.Port, username, password));
+            temporaryConfigs.Add(frontConfigPath);
+
+            await WarnAboutWinDivertBypassAsync(linkedShutdown.Token);
+            if (frontTun)
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && !IsWindowsAdministrator())
+                {
+                    WriteLog("Warning: sing-box TUN configs usually require Administrator rights on Windows.");
+                }
+
+                var conflictingTunRoute = await DetectConflictingTunRouteAsync(linkedShutdown.Token);
+                if (conflictingTunRoute is not null)
+                {
+                    throw new InvalidOperationException($"Another TUN/default route appears active ({conflictingTunRoute}). Stop Hiddify/sing-box or other VPN clients before starting sing-box mode.");
+                }
+            }
+
+            WriteLog($"Starting balanced mode across {peers.Count} servers: {string.Join(", ", peers.Select(peer => peer.Description))}.");
+            using var backendProcess = CreateProcess(singBoxPath, BuildSingBoxArguments(new SingBoxConfig(singBoxPath, hubConfigPath)));
+            WriteLog("Starting sing-box balancer backend.");
+            StartTrackedProcess(backendProcess);
+            var backendOutput = PumpOutput(backendProcess, "sing-box balancer", linkedShutdown.Token);
+            foreach (var port in backendPorts)
+            {
+                await WaitForTcpPortAsync(IPAddress.Loopback, port, TimeSpan.FromSeconds(10), linkedShutdown.Token);
+            }
+
+            using var frontProcess = CreateProcess(singBoxPath, BuildSingBoxArguments(new SingBoxConfig(singBoxPath, frontConfigPath)));
+            WriteLog(frontTun ? "Starting sing-box TUN mode." : "Starting sing-box system proxy.");
+            StartTrackedProcess(frontProcess);
+            var frontOutput = PumpOutput(frontProcess, "sing-box", linkedShutdown.Token);
+            if (!frontTun)
+            {
+                var proxyPort = SingBoxBalancer.ReadInboundListenPort(frontSource) ?? config.LocalProxyPort;
+                await WaitForTcpPortAsync(IPAddress.Loopback, proxyPort, TimeSpan.FromSeconds(10), linkedShutdown.Token);
+                systemProxy = WindowsSystemProxy.Enable($"127.0.0.1:{proxyPort}");
+                WriteLog($"Windows system proxy enabled: 127.0.0.1:{proxyPort}");
+            }
+
+            WriteLog("Balanced mode is running.");
+            var completed = await Task.WhenAny(
+                frontProcess.WaitForExitAsync(linkedShutdown.Token),
+                backendProcess.WaitForExitAsync(linkedShutdown.Token));
+            await completed;
+            if (backendProcess.HasExited && !frontProcess.HasExited)
+            {
+                WriteProcessExitLog("sing-box balancer backend", backendProcess.ExitCode, backendOutput, unexpected: true);
+                return backendProcess.ExitCode == 0 ? 1 : backendProcess.ExitCode;
+            }
+
+            WriteProcessExitLog("sing-box", frontProcess.ExitCode, frontOutput);
+            return frontProcess.ExitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            return 0;
+        }
+        finally
+        {
+            try
+            {
+                dispatcher?.Dispose();
+                if (systemProxy is not null)
+                {
+                    systemProxy.Dispose();
+                    WriteLog("Windows system proxy was restored.");
+                }
+            }
+            finally
+            {
+                runtimeConfig?.Dispose();
+                foreach (var path in temporaryConfigs)
+                {
+                    TryDeleteFile(path);
+                }
+
                 CompleteSession();
             }
         }
@@ -664,6 +829,46 @@ public sealed class TunnelSession : IDisposable
         return output;
     }
 
+    private static int[] ReserveLoopbackPorts(int count, CancellationToken cancellationToken)
+    {
+        var listeners = new List<TcpListener>();
+        try
+        {
+            var ports = new int[count];
+            for (var index = 0; index < count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                listeners.Add(listener);
+                ports[index] = ((IPEndPoint)listener.LocalEndpoint).Port;
+            }
+
+            return ports;
+        }
+        finally
+        {
+            foreach (var listener in listeners)
+            {
+                listener.Stop();
+            }
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
     private static async Task WaitForTcpPortAsync(IPAddress address, int port, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var deadline = DateTimeOffset.UtcNow + timeout;
@@ -696,6 +901,15 @@ public sealed class TunnelSession : IDisposable
         }
 
         throw new TimeoutException($"Timed out waiting for TCP endpoint {address}:{port}.");
+    }
+
+    private void LogAdvancedRouting(SingBoxAdvancedRouting? advancedRouting)
+    {
+        if (advancedRouting is not null)
+        {
+            var names = advancedRouting.Rules.Where(rule => rule is { Enabled: true }).Select(rule => rule.Name);
+            WriteLog($"Routing rules enabled, first match wins: {string.Join(", ", names)}.");
+        }
     }
 
     private static void ValidateSingBoxSystemProxyConfig(string configPath)

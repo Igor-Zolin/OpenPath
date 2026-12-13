@@ -13,6 +13,7 @@ internal static class Program
 {
     internal const string RestartElevatedArgument = "--restart-elevated";
     private const string PreferencesKey = @"HKEY_CURRENT_USER\Software\OpenPath";
+    internal static bool SignInLaunch { get; private set; }
     internal static bool RequireAdministrator
     {
         get => Registry.GetValue(PreferencesKey, nameof(RequireAdministrator), 0) is 1;
@@ -23,7 +24,9 @@ internal static class Program
     {
         using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
         {
-            Arguments = RestartElevatedArgument,
+            Arguments = SignInLaunch
+                ? $"{RestartElevatedArgument} {WindowsStartupRegistration.StartupArgument}"
+                : RestartElevatedArgument,
             UseShellExecute = true,
             Verb = "runas"
         });
@@ -32,6 +35,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        SignInLaunch = args.Contains(WindowsStartupRegistration.StartupArgument, StringComparer.Ordinal);
         if (Environment.GetEnvironmentVariable("SSH_ENV_ASKPASS_MODE") == "1")
         {
             var password = Environment.GetEnvironmentVariable("SSH_ENV_PASSWORD");

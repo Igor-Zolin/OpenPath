@@ -167,11 +167,15 @@ public static partial class SingBoxConfigDirectRules
     public static SingBoxRuntimeConfig CreateRuntimeConfig(
         string sourceConfigPath,
         IEnumerable<SingBoxDirectRule> directRules,
-        SingBoxTlsFragmentOptions? tlsFragmentation = null)
+        SingBoxTlsFragmentOptions? tlsFragmentation = null,
+        SingBoxAdvancedRouting? advancedRouting = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceConfigPath);
         var rules = Normalize(directRules);
-        if (rules.Count == 0 && tlsFragmentation is null)
+        IReadOnlyList<SingBoxRoutingRule> advancedRules = advancedRouting is { IsActive: true }
+            ? SingBoxRoutingRules.Normalize(advancedRouting.Rules.Where(rule => rule is { Enabled: true }))
+            : [];
+        if (rules.Count == 0 && tlsFragmentation is null && advancedRules.Count == 0)
         {
             throw new ArgumentException("At least one direct exclusion rule is required.", nameof(directRules));
         }
@@ -199,12 +203,14 @@ public static partial class SingBoxConfigDirectRules
 
         var route = GetOrCreateObject(config, "route");
         var routeRules = GetOrCreateArray(route, "rules");
+        var ruleSetTags = advancedRules.Count > 0 ? new Dictionary<string, string>(StringComparer.Ordinal) : null;
+        JsonObject? firstDirectRule = null;
         if (rules.Count > 0)
         {
-            rules = ExpandPresets(route, rules);
-            EnsureTunRouteExclusions(config, rules);
+            rules = ExpandPresets(route, rules, ruleSetTags);
+            EnsureTunRouteExclusions(config, rules, advancedRules);
             ApplyTunOptions(config, rules);
-            AddMissingDirectRouteRules(routeRules, rules);
+            firstDirectRule = AddMissingDirectRouteRules(routeRules, rules, afterEveryPreparationRule: advancedRules.Count > 0);
 
             var dnsRulesToApply = rules.Where(IsLocalDnsRule).ToArray();
             if (dnsRulesToApply.Length > 0)
@@ -216,6 +222,11 @@ public static partial class SingBoxConfigDirectRules
                 var dnsRules = GetOrCreateArray(dns, "rules");
                 AddMissingLocalDnsRules(dnsRules, dnsRulesToApply);
             }
+        }
+
+        if (advancedRules.Count > 0)
+        {
+            AddAdvancedRouting(config, route, routeRules, advancedRules, advancedRouting?.Targets, ruleSetTags!, firstDirectRule);
         }
 
         if (tlsFragmentation is not null)
@@ -655,12 +666,16 @@ public static partial class SingBoxConfigDirectRules
         return created;
     }
 
-    private static void EnsureTunRouteExclusions(JsonObject config, IReadOnlyList<SingBoxDirectRule> rules)
+    private static void EnsureTunRouteExclusions(
+        JsonObject config,
+        IReadOnlyList<SingBoxDirectRule> rules,
+        IReadOnlyList<SingBoxRoutingRule> advancedRules)
     {
         var exclusions = rules
             .Where(rule => string.Equals(rule.Type, "ip_cidr", StringComparison.Ordinal))
             .Select(rule => rule.Value)
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(cidr => !MayReachAdvancedRule(cidr, advancedRules))
             .ToArray();
         if (exclusions.Length == 0)
         {
@@ -727,15 +742,19 @@ public static partial class SingBoxConfigDirectRules
         }
     }
 
-    private static void AddMissingDirectRouteRules(JsonArray routeRules, IReadOnlyList<SingBoxDirectRule> rules)
+    private static JsonObject? AddMissingDirectRouteRules(
+        JsonArray routeRules,
+        IReadOnlyList<SingBoxDirectRule> rules,
+        bool afterEveryPreparationRule = false)
     {
         var existingRules = CollectExistingDirectRules(routeRules, "outbound");
-        var insertionIndex = 0;
+        var insertionIndex = afterEveryPreparationRule ? IndexAfterPreparationRules(routeRules) : 0;
         while (insertionIndex < routeRules.Count && IsPreparationRule(routeRules[insertionIndex]))
         {
             insertionIndex++;
         }
 
+        JsonObject? firstAdded = null;
         foreach (var rule in rules.Where(rule => !existingRules.Any(existing => SameRule(existing, rule))))
         {
             if (!IsPresetRuleSet(rule) && !RouteRuleTypes.Contains(rule.Type, StringComparer.Ordinal))
@@ -743,8 +762,12 @@ public static partial class SingBoxConfigDirectRules
                 continue;
             }
 
-            routeRules.Insert(insertionIndex++, CreateRouteRule(rule, "outbound", "direct"));
+            var added = CreateRouteRule(rule, "outbound", "direct");
+            firstAdded ??= added;
+            routeRules.Insert(insertionIndex++, added);
         }
+
+        return firstAdded;
     }
 
     private static void EnsureLocalDnsServer(JsonArray dnsServers)

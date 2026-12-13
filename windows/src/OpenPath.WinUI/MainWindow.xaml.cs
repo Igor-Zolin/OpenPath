@@ -147,6 +147,7 @@ public sealed partial class MainWindow : Window
         });
         CloseBehaviorCombo.SelectionChanged += (_, _) => UpdatePreference(CloseBehaviorCombo, value => profiles.CloseBehavior = value);
         ExclusionSettingsButton.Click += async (_, _) => await RunActionAsync(EditExclusionsAsync);
+        RoutingRulesButton.Click += async (_, _) => await RunActionAsync(EditRoutingRulesAsync);
         FragmentationSettingsButton.Click += async (_, _) => await RunActionAsync(EditFragmentationAsync);
         CheckSshButton.Click += async (_, _) => await RunOperationAsync(async cancellation =>
         {
@@ -161,7 +162,20 @@ public sealed partial class MainWindow : Window
         RestartAsAdminButton.Click += async (_, _) => await RunActionAsync(RestartAsAdminAsync);
 
         RequireAdminSwitch.IsOn = Program.RequireAdministrator;
+        AutoServerSwitch.IsOn = profiles.AutoSelectServer;
+        FallbackSwitch.IsOn = profiles.FallbackEnabled;
+        StartAtSignInSwitch.IsOn = profiles.StartOnSignIn;
+        StartInTrayCheck.IsChecked = profiles.StartInTray;
+        StartInTrayCheck.IsEnabled = StartAtSignInSwitch.IsOn;
+        AutoServerSwitch.Toggled += (_, _) => SaveServerPreference(AutoServerSwitch, automatic: true);
+        FallbackSwitch.Toggled += (_, _) => SaveServerPreference(FallbackSwitch, automatic: false);
+        StartAtSignInSwitch.Toggled += (_, _) => SaveStartupPreference();
+        StartInTrayCheck.Click += (_, _) => SaveStartInTrayPreference();
         RequireAdminSwitch.Toggled += (_, _) => Program.RequireAdministrator = RequireAdminSwitch.IsOn;
+        if (profiles.StartOnSignIn)
+        {
+            ApplyStartupRegistration();
+        }
         CheckUpdatesButton.Click += async (_, _) => await CheckForUpdatesAsync();
         DownloadUpdateLink.Click += async (_, _) => await OfferUpdateAsync();
         ApplyTheme();
@@ -314,6 +328,7 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateConnectionControls();
+        UpdateRoutingRulesStatus();
         _ = LoadProtocolLabelsAsync();
     }
 
@@ -530,7 +545,7 @@ public sealed partial class MainWindow : Window
             updatingControls = false;
         }
 
-        var status = stopping || transitioning ? "Working" : !connected ? "Disconnected"
+        var status = stopping || transitioning || autoSelecting ? "Working" : !connected ? "Disconnected"
             : connectionHealthy switch { true => "Connected", false => "ConnectionLost", null => "CheckingConnection" };
         StatusText.Text = amneziaConnection is null ? L(status) : $"{L(status)} · AmneziaWG · {amneziaConnection}";
         ConnectionHealthNotice.Message = L("ConnectionLost");
@@ -540,6 +555,7 @@ public sealed partial class MainWindow : Window
         ProfileList.IsItemClickEnabled = available;
         AddProfileButton.IsEnabled = available;
         ExclusionSettingsButton.IsEnabled = available;
+        RoutingRulesButton.IsEnabled = available;
         FragmentationSettingsButton.IsEnabled = available;
         InstallDependenciesButton.IsEnabled = editable;
         RemoveDependenciesButton.IsEnabled = editable && !pinging;
@@ -550,6 +566,61 @@ public sealed partial class MainWindow : Window
         PingButton.IsEnabled = profileRows.Length > 0 && !pinging && !busy && !closing;
         tray.Update(L("OpenApp"), StatusText.Text, L(connected ? "Disconnect" : "Connect"), L("Exit"), canToggle);
     }
+
+    private void SaveServerPreference(ToggleSwitch toggle, bool automatic)
+    {
+        if (updatingControls)
+        {
+            return;
+        }
+
+        if (automatic)
+        {
+            profiles.AutoSelectServer = toggle.IsOn;
+        }
+        else
+        {
+            profiles.FallbackEnabled = toggle.IsOn;
+        }
+
+        Save();
+    }
+
+    private void SaveStartupPreference()
+    {
+        profiles.StartOnSignIn = StartAtSignInSwitch.IsOn;
+        StartInTrayCheck.IsEnabled = StartAtSignInSwitch.IsOn;
+        Save();
+        ApplyStartupRegistration();
+    }
+
+    private void SaveStartInTrayPreference()
+    {
+        profiles.StartInTray = StartInTrayCheck.IsChecked == true;
+        Save();
+    }
+
+    private void ApplyStartupRegistration()
+    {
+        var executablePath = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(executablePath))
+        {
+            return;
+        }
+
+        try
+        {
+            WindowsStartupRegistration.SetEnabled(profiles.StartOnSignIn, executablePath);
+        }
+        catch (Exception exception)
+        {
+            logs.Enqueue($"Startup registration failed: {exception.Message}");
+        }
+    }
+
+    internal bool StartHiddenInTray => profiles.StartInTray && tray.IsAvailable;
+
+    internal void HideToTray() => AppWindow.Hide();
 
     private bool CanEditProfile(ProfileItem item) => item.AmneziaKey is null && CanDeleteProfile(item);
 
@@ -892,6 +963,7 @@ public sealed partial class MainWindow : Window
         operationCancellation?.Cancel();
         pingCancellation?.Cancel();
         transitionCancellation?.Cancel();
+        autoSelectCancellation?.Cancel();
         connectionCancellation?.Cancel();
         activeDialog?.Hide();
         await WaitForWorkAsync([connectionTask, operationTask, pingTask, transitionTask, .. subscriptionDownloads.Values]);
