@@ -493,7 +493,8 @@ public sealed partial class MainWindow
         {
             while (true)
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), token);
+                var interval = connectionHealthy == true && !profiles.FallbackEnabled ? 15 : 5;
+                await Task.Delay(TimeSpan.FromSeconds(interval), token);
                 if (amneziaConnection is not null && !amneziaReady) continue;
 
                 bool healthy;

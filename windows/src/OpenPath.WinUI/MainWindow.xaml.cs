@@ -93,8 +93,17 @@ public sealed partial class MainWindow : Window
         session.Log += logs.Enqueue;
         logTimer = DispatcherQueue.CreateTimer();
         logTimer.Interval = TimeSpan.FromMilliseconds(150);
+        logTimer.IsRepeating = false;
         logTimer.Tick += (_, _) => FlushLogs();
-        logTimer.Start();
+        logs.EntriesAvailable += ScheduleLogFlush;
+        ScheduleLogFlush();
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated && !closing)
+            {
+                FlushLogs();
+            }
+        };
         ClearLogsButton.Click += (_, _) =>
         {
             logs.Clear();
@@ -766,10 +775,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ScheduleLogFlush() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!closing && !logTimer.IsRunning)
+        {
+            logTimer.Start();
+        }
+    });
+
     private void FlushLogs()
     {
         var changed = logs.TryDrain(out var appended, out var trimmed);
-        if (LogsPage.Visibility != Visibility.Visible)
+        if (LogsPage.Visibility != Visibility.Visible || !AppWindow.IsVisible ||
+            AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
         {
             logRenderStale |= changed;
             return;
@@ -971,6 +989,7 @@ public sealed partial class MainWindow : Window
 
         tray.Dispose();
         session.Dispose();
+        logs.EntriesAvailable -= ScheduleLogFlush;
         logTimer.Stop();
         allowClose = true;
         Close();

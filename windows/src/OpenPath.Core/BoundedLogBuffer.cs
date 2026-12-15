@@ -13,6 +13,8 @@ public sealed class BoundedLogBuffer
     private int droppedPendingLines;
     private bool isEnabled = true;
 
+    public event Action? EntriesAvailable;
+
     public BoundedLogBuffer(int maxLines = DefaultMaxLines, int maxLineLength = DefaultMaxLineLength)
     {
         if (maxLines <= 0)
@@ -59,6 +61,7 @@ public sealed class BoundedLogBuffer
 
     public void Enqueue(string message)
     {
+        bool notify;
         lock (gate)
         {
             if (!isEnabled)
@@ -66,6 +69,7 @@ public sealed class BoundedLogBuffer
                 return;
             }
 
+            notify = pendingLines.Count == 0;
             foreach (var line in SplitLines(message))
             {
                 if (pendingLines.Count >= maxLines)
@@ -76,6 +80,11 @@ public sealed class BoundedLogBuffer
 
                 pendingLines.Enqueue(TrimLine(line));
             }
+        }
+
+        if (notify)
+        {
+            EntriesAvailable?.Invoke();
         }
     }
 

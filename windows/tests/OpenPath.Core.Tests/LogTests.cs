@@ -15,27 +15,34 @@ internal static class LogTests
             "Sing-box severity or connection ID colors were lost, or a reset leaked color.");
 
         var buffer = new BoundedLogBuffer(maxLines: 2);
+        var notifications = 0;
+        buffer.EntriesAvailable += () => notifications++;
         buffer.Enqueue("Visible");
+        Require(notifications == 1, "The first log entry did not schedule a drain.");
         Require(buffer.TryDrain(out var appended, out _), "Log did not drain while enabled.");
         Require(appended.SequenceEqual(["Visible"]), "Drain returned unexpected appended lines.");
         Require(!buffer.TryDrain(out _, out _), "Drain repeated already-rendered lines.");
         buffer.IsEnabled = false;
         buffer.Enqueue("While disabled");
         Require(!buffer.TryDrain(out _, out _), "Disabled log accepted a new entry.");
+        Require(notifications == 1, "Disabled logging scheduled a drain.");
         buffer.IsEnabled = true;
         buffer.Enqueue("After re-enabling");
         Require(buffer.TryDrain(out appended, out var trimmed) &&
                 appended.SequenceEqual(["After re-enabling"]) && trimmed == 0,
             "Disabling logging changed history or queued a disabled entry.");
+        Require(notifications == 2, "A new batch did not schedule a drain.");
 
         buffer.Enqueue("First pending");
         buffer.Enqueue("Second pending");
         buffer.Enqueue("Third pending");
+        Require(notifications == 3, "A pending log batch scheduled more than one drain.");
         buffer.Clear();
         Require(!buffer.TryDrain(out _, out _), "Cleared pending entries or drop notices reappeared.");
         buffer.Enqueue("After clearing");
         Require(buffer.TryDrain(out appended, out _) && appended.SequenceEqual(["After clearing"]),
             "Cleared history reappeared or clearing stopped log capture.");
+        Require(notifications == 4, "Logging did not schedule a new drain after clearing.");
 
         var trimming = new BoundedLogBuffer(maxLines: 3);
         trimming.Enqueue("one");
