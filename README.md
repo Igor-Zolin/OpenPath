@@ -289,6 +289,8 @@ IP/CIDR exclusions are also added to the TUN inbound's `route_exclude_address`. 
 
 Application exclusions can also be added from the detected Windows installed and running applications or by selecting an `.exe` file. Running applications (including Discord and portable games) are detected even without a registry entry. Start the application and use `Refresh list` if it was launched after opening the exclusions editor. Search matches display names, executable names, and paths. The portable exclusion stores only the executable name (for example, `chrome.exe`), not the user-specific installation path.
 
+The `Applications` tab shows the added executables as tiles sorted by name. Use the search fields on the `Addresses` and `Applications` tabs to filter existing exclusions.
+
 Run application-discovery regression checks separately with `dotnet run --project windows/tests/OpenPath.Core.Tests -- --catalog-only`. These checks exercise real Windows process discovery, newly launched portable executables, duplicate processes, and inaccessible executable paths.
 
 The VLESS TUN runtime config always excludes the local loopback networks `127.0.0.0/8` and `::1/128` from automatic TUN routes, so development servers on `localhost` remain reachable even with `strict_route` enabled.

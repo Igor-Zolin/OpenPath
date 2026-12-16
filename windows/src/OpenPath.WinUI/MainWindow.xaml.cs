@@ -155,9 +155,12 @@ public sealed partial class MainWindow : Window
             Refresh();
         });
         CloseBehaviorCombo.SelectionChanged += (_, _) => UpdatePreference(CloseBehaviorCombo, value => profiles.CloseBehavior = value);
-        ExclusionSettingsButton.Click += async (_, _) => await RunActionAsync(EditExclusionsAsync);
-        RoutingRulesButton.Click += async (_, _) => await RunActionAsync(EditRoutingRulesAsync);
-        FragmentationSettingsButton.Click += async (_, _) => await RunActionAsync(EditFragmentationAsync);
+        ExclusionSettingsButton.Click += (_, _) => OpenTunnelingSettings(EditExclusions);
+        RoutingRulesButton.Click += (_, _) => OpenTunnelingSettings(EditRoutingRules);
+        FragmentationSettingsButton.Click += (_, _) => OpenTunnelingSettings(EditFragmentation);
+        TunnelingBackButton.Click += (_, _) => CloseTunnelingEditor();
+        TunnelingCancelButton.Click += (_, _) => CloseTunnelingEditor();
+        TunnelingSaveButton.Click += (_, _) => SaveTunnelingEditor();
         CheckSshButton.Click += async (_, _) => await RunOperationAsync(async cancellation =>
         {
             var version = await TunnelSession.GetSshVersionAsync(cancellation);
@@ -246,7 +249,9 @@ public sealed partial class MainWindow : Window
         var selected = (Navigation.SelectedItem as NavigationViewItem)?.Tag as string;
         HomePage.Visibility = VisibilityFor(selected is null or "Home");
         LogsPage.Visibility = VisibilityFor(selected == "Logs");
-        TunnelingPage.Visibility = VisibilityFor(selected == "Tunneling");
+        var editorOpen = TunnelingEditorScroll.Content is not null;
+        TunnelingPage.Visibility = VisibilityFor(selected == "Tunneling" && !editorOpen);
+        TunnelingEditorPage.Visibility = VisibilityFor(selected == "Tunneling" && editorOpen);
         SettingsPage.Visibility = VisibilityFor(selected == "Settings");
         if (selected == "Logs")
         {

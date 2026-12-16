@@ -1,7 +1,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using OpenPath.Core;
+using Windows.Foundation;
+using Windows.Storage;
+using Windows.Storage.FileProperties;
 using Windows.System;
 
 namespace OpenPath.WinUI;
@@ -10,16 +14,67 @@ public sealed partial class MainWindow
 {
     private sealed class RuleListEditor
     {
-        private readonly ListBox list = new() { Height = 260 };
+        private readonly List<SingBoxDirectRule> rules = [];
+        private readonly List<Button> removeButtons = [];
+        private readonly Panel entries;
+        private readonly Grid noMatches = new() { Height = 150, Visibility = Visibility.Collapsed };
+        private readonly TextBox filter;
+        private readonly Style? tileStyle;
         private readonly TextBox? address;
         private readonly AutoSuggestBox? search;
+        private IReadOnlyList<InstalledApplication> catalog = [];
+        private readonly Dictionary<string, InstalledApplication> applicationsByProcess = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Task<BitmapImage?>> icons = new(StringComparer.OrdinalIgnoreCase);
+        private readonly SemaphoreSlim iconRequests = new(4);
+        private BitmapImage? defaultApplicationIcon;
+        private Task? catalogScan;
 
-        public RuleListEditor(StackPanel panel, InfoBar feedback, bool applications)
+        public RuleListEditor(StackPanel panel, InfoBar feedback, bool applications, Style? tileStyle = null)
         {
-            AutomationProperties.SetName(list, L(applications ? "Applications" : "Addresses"));
+            this.tileStyle = tileStyle;
+            var listName = L(applications ? "Applications" : "Addresses");
+            entries = applications
+                ? new ExclusionTilePanel
+                {
+                    Margin = new Thickness(0, 0, 12, 0),
+                    XYFocusKeyboardNavigation = Microsoft.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled
+                }
+                : new StackPanel { Spacing = 4 };
+            AutomationProperties.SetName(entries, listName);
+
+            filter = new TextBox
+            {
+                PlaceholderText = L(applications ? "SearchAddedApplications" : "SearchAddedAddresses"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetName(filter, filter.PlaceholderText);
+            filter.TextChanged += (_, _) => Render();
+            var clear = new HyperlinkButton { Content = L("ClearSearch"), HorizontalAlignment = HorizontalAlignment.Center };
+            clear.Click += (_, _) =>
+            {
+                filter.Text = "";
+                filter.Focus(FocusState.Programmatic);
+            };
+            noMatches.Children.Add(new StackPanel
+            {
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new TextBlock { Text = L("NoRuleMatches"), HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.7 },
+                    clear
+                }
+            });
             if (applications)
             {
                 search = CreateApplicationSearch(feedback);
+                filter.Loaded += async (_, _) =>
+                {
+                    if (rules.Count > 0 && applicationsByProcess.Count == 0)
+                    {
+                        await UpdateApplicationCatalogAsync(feedback);
+                    }
+                };
                 panel.Children.Add(search);
             }
             else
@@ -28,7 +83,9 @@ public sealed partial class MainWindow
                 AutomationProperties.SetName(address, L("Addresses"));
                 panel.Children.Add(CreateAddressField(address, feedback));
             }
-            panel.Children.Add(list);
+            panel.Children.Add(filter);
+            panel.Children.Add(entries);
+            panel.Children.Add(noMatches);
         }
 
         private Grid CreateAddressField(TextBox input, InfoBar feedback)
@@ -78,8 +135,6 @@ public sealed partial class MainWindow
                 UpdateTextOnSelect = false
             };
             AutomationProperties.SetName(box, L("SearchApplications"));
-            IReadOnlyList<InstalledApplication> catalog = [];
-            bool scanning = false;
             bool hasFocus = false;
 
             void UpdateSuggestions()
@@ -97,21 +152,8 @@ public sealed partial class MainWindow
             box.GotFocus += async (_, _) =>
             {
                 hasFocus = true;
-                if (scanning) return;
-                scanning = true;
-                try
-                {
-                    catalog = await Task.Run(InstalledApplicationCatalog.FindInstalledApplications);
-                    UpdateSuggestions();
-                }
-                catch (Exception error)
-                {
-                    SetDialogError(feedback, error);
-                }
-                finally
-                {
-                    scanning = false;
-                }
+                await UpdateApplicationCatalogAsync(feedback);
+                UpdateSuggestions();
             };
             box.TextChanged += (_, args) =>
             {
@@ -145,8 +187,63 @@ public sealed partial class MainWindow
             return box;
         }
 
-        private IEnumerable<SingBoxDirectRule> Items =>
-            list.Items.Cast<ListBoxItem>().Select(item => (SingBoxDirectRule)item.Tag);
+        private async Task UpdateApplicationCatalogAsync(InfoBar feedback)
+        {
+            if (catalogScan is not null)
+            {
+                await catalogScan;
+                return;
+            }
+
+            catalogScan = LoadAsync();
+            try
+            {
+                await catalogScan;
+            }
+            finally
+            {
+                catalogScan = null;
+            }
+
+            async Task LoadAsync()
+            {
+                try
+                {
+                    catalog = await Task.Run(InstalledApplicationCatalog.FindInstalledApplications);
+                    applicationsByProcess.Clear();
+                    foreach (var application in catalog)
+                    {
+                        applicationsByProcess.TryAdd(application.ProcessName, application);
+                    }
+
+                    Render();
+                }
+                catch (Exception error)
+                {
+                    SetDialogError(feedback, error);
+                }
+            }
+        }
+
+        private string Display(SingBoxDirectRule rule)
+        {
+            if (rule.Type != "process_name")
+            {
+                return SingBoxConfigDirectRules.Format(rule);
+            }
+
+            var process = rule.Value ?? string.Empty;
+            return applicationsByProcess.TryGetValue(process, out var application)
+                ? application.DisplayName
+                : process;
+        }
+
+        private bool Matches(SingBoxDirectRule rule)
+        {
+            var query = filter.Text.Trim();
+            return Display(rule).Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                (rule.Type == "process_name" && rule.Value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
+        }
 
         private IReadOnlyList<SingBoxDirectRule> Pending()
         {
@@ -156,14 +253,17 @@ public sealed partial class MainWindow
             return rules;
         }
 
-        public IEnumerable<SingBoxDirectRule> Read() => Items.Concat(Pending());
+        public IEnumerable<SingBoxDirectRule> Read() => rules.Concat(Pending());
 
-        public void Replace(IEnumerable<SingBoxDirectRule> rules)
+        public void Replace(IEnumerable<SingBoxDirectRule> replacement)
         {
-            list.Items.Clear();
+            var items = replacement.ToArray();
+            rules.Clear();
+            rules.AddRange(items);
             if (address is not null) address.Text = "";
             if (search is not null) search.Text = "";
-            foreach (var rule in rules) Append(rule);
+            filter.Text = "";
+            Render();
         }
 
         public void AddApplications(IEnumerable<string> names) =>
@@ -171,30 +271,200 @@ public sealed partial class MainWindow
 
         private void Add(IEnumerable<SingBoxDirectRule> additions)
         {
-            var merged = SingBoxConfigDirectRules.Normalize(Items.Concat(additions));
-            var existing = Items.ToHashSet();
-            foreach (var obsolete in list.Items.Cast<ListBoxItem>().Where(item => !merged.Contains((SingBoxDirectRule)item.Tag)).ToArray())
-                list.Items.Remove(obsolete);
-            foreach (var rule in merged.Where(rule => !existing.Contains(rule))) Append(rule);
+            var merged = SingBoxConfigDirectRules.Normalize(rules.Concat(additions));
+            var existing = rules.ToHashSet();
+            var added = merged.Where(rule => !existing.Contains(rule)).ToArray();
+            rules.RemoveAll(rule => !merged.Contains(rule));
+            rules.AddRange(added);
+            if (!added.All(Matches)) filter.Text = "";
+            Render();
         }
 
-        private void Append(SingBoxDirectRule rule)
+        private void Render()
         {
-            var name = rule.Type == "process_name" ? rule.Value : SingBoxConfigDirectRules.Format(rule);
-            var label = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-            var remove = new Button { Content = L("Delete") };
+            entries.Children.Clear();
+            removeButtons.Clear();
+            var visible = rules.Where(Matches);
+            if (search is not null)
+            {
+                visible = visible.OrderBy(Display, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(rule => rule.Value, StringComparer.OrdinalIgnoreCase);
+            }
+
+            foreach (var rule in visible) Show(rule);
+            UpdateViews();
+        }
+
+        private void UpdateViews()
+        {
+            var noMatch = removeButtons.Count == 0 && filter.Text.Trim().Length > 0;
+            noMatches.Visibility = VisibilityFor(noMatch);
+            entries.Visibility = VisibilityFor(!noMatch);
+        }
+
+        private void Show(SingBoxDirectRule rule)
+        {
+            var name = Display(rule);
+            var label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center };
+            var remove = new Button();
             var actionName = $"{L("Delete")} {name}";
             AutomationProperties.SetName(remove, actionName);
             ToolTipService.SetToolTip(remove, actionName);
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(remove, 1);
-            row.Children.Add(label);
-            row.Children.Add(remove);
-            var item = new ListBoxItem { Content = row, Tag = rule, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            remove.Click += (_, _) => list.Items.Remove(item);
-            list.Items.Add(item);
+            remove.Content = L("Delete");
+            if (rule.Type == "process_name")
+            {
+                ToolTipService.SetToolTip(label, SameName(name, rule.Value) ? name : $"{name} ({rule.Value})");
+            }
+
+            FrameworkElement element;
+            if (search is not null)
+            {
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                label.TextAlignment = TextAlignment.Center;
+                remove.HorizontalAlignment = HorizontalAlignment.Center;
+                element = new Border
+                {
+                    Style = tileStyle,
+                    Padding = new Thickness(12, 14, 12, 12),
+                    Child = new StackPanel
+                    {
+                        Spacing = 8,
+                        Children = { CreateApplicationIcon(rule), label, remove }
+                    }
+                };
+            }
+            else
+            {
+                var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(12, 6, 12, 6) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Grid.SetColumn(remove, 1);
+                row.Children.Add(label);
+                row.Children.Add(remove);
+                label.TextWrapping = TextWrapping.Wrap;
+                element = row;
+            }
+            entries.Children.Add(element);
+            remove.Click += (_, _) => Remove(rule, element, remove);
+            removeButtons.Add(remove);
+        }
+
+        private Grid CreateApplicationIcon(SingBoxDirectRule rule)
+        {
+            var slot = new Grid { Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center };
+            var image = new Image { Source = defaultApplicationIcon ??= LoadDefaultApplicationIcon() };
+            slot.Children.Add(image);
+            if (rule.Value is not { } process ||
+                !applicationsByProcess.TryGetValue(process, out var application) ||
+                string.IsNullOrEmpty(application.ExecutablePath))
+            {
+                return slot;
+            }
+
+            var path = application.ExecutablePath;
+            slot.Loaded += LoadIcon;
+            return slot;
+
+            async void LoadIcon(object sender, RoutedEventArgs args)
+            {
+                slot.Loaded -= LoadIcon;
+                if (!icons.TryGetValue(path, out var pending))
+                {
+                    pending = ReadIconAsync(path);
+                    icons.Add(path, pending);
+                }
+
+                if (await pending is { } icon)
+                {
+                    image.Source = icon;
+                }
+            }
+        }
+
+        private static BitmapImage LoadDefaultApplicationIcon()
+        {
+            using var png = typeof(MainWindow).Assembly.GetManifestResourceStream("OpenPath.WinUI.DefaultApplicationIcon.png")
+                ?? throw new InvalidOperationException("The default application icon is missing.");
+            using var source = png.AsRandomAccessStream();
+            var icon = new BitmapImage();
+            icon.SetSource(source);
+            return icon;
+        }
+
+        private async Task<BitmapImage?> ReadIconAsync(string path)
+        {
+            await iconRequests.WaitAsync();
+            try
+            {
+                var file = await StorageFile.GetFileFromPathAsync(path);
+                using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, 64, ThumbnailOptions.UseCurrentScale);
+                if (thumbnail is null) return null;
+                var icon = new BitmapImage();
+                await icon.SetSourceAsync(thumbnail);
+                return icon;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+                System.Runtime.InteropServices.COMException)
+            {
+                return null;
+            }
+            finally
+            {
+                iconRequests.Release();
+            }
+        }
+
+        private void Remove(SingBoxDirectRule rule, FrameworkElement element, Button remove)
+        {
+            var index = rules.FindIndex(candidate => ReferenceEquals(candidate, rule));
+            var position = removeButtons.IndexOf(remove);
+            if (index < 0 || position < 0) return;
+            var keyboard = remove.FocusState == FocusState.Keyboard;
+            rules.RemoveAt(index);
+            removeButtons.RemoveAt(position);
+            entries.Children.Remove(element);
+            UpdateViews();
+            if (!keyboard) return;
+            var next = removeButtons.Count > 0 ? removeButtons[Math.Min(position, removeButtons.Count - 1)] : null;
+            if (next?.Focus(FocusState.Keyboard) != true) filter.Focus(FocusState.Keyboard);
+        }
+    }
+
+    private sealed partial class ExclusionTilePanel : Panel
+    {
+        private const double MinTileWidth = 168;
+        private const double Spacing = 6;
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var width = double.IsInfinity(availableSize.Width) ? MinTileWidth : availableSize.Width;
+            var (columns, tileWidth) = Fit(width);
+            var rowHeight = 0d;
+            foreach (var child in Children)
+            {
+                child.Measure(new Size(tileWidth, double.PositiveInfinity));
+                rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
+            }
+            var rowCount = (Children.Count + columns - 1) / columns;
+            return new Size(width, rowCount * rowHeight + Math.Max(0, rowCount - 1) * Spacing);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var (columns, tileWidth) = Fit(finalSize.Width);
+            var rowHeight = Children.Count == 0 ? 0 : Children.Max(child => child.DesiredSize.Height);
+            for (var index = 0; index < Children.Count; index++)
+            {
+                Children[index].Arrange(new Rect(
+                    index % columns * (tileWidth + Spacing), index / columns * (rowHeight + Spacing), tileWidth, rowHeight));
+            }
+            return finalSize;
+        }
+
+        private static (int Columns, double TileWidth) Fit(double width)
+        {
+            var columns = Math.Max(1, (int)((width + Spacing) / (MinTileWidth + Spacing)));
+            return (columns, Math.Max(0, (width - (columns - 1) * Spacing) / columns));
         }
     }
 

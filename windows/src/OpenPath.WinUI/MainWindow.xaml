@@ -319,6 +319,30 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <Grid x:Name="TunnelingEditorPage" Grid.Row="1" RowSpacing="12" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Spacing="8">
+                        <Button x:Name="TunnelingBackButton" HorizontalAlignment="Left">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <SymbolIcon Symbol="Back" />
+                                <TextBlock x:Name="TunnelingBackLabel" />
+                            </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="TunnelingEditorTitle" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
+                        <ContentControl x:Name="TunnelingEditorFeedback" HorizontalContentAlignment="Stretch" />
+                    </StackPanel>
+                    <ScrollViewer x:Name="TunnelingEditorScroll" Grid.Row="1"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" />
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button x:Name="TunnelingCancelButton" />
+                        <Button x:Name="TunnelingSaveButton" Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+
                 <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed">
                     <StackPanel Padding="0,0,0,4" Spacing="16">
                         <TextBlock x:Name="SettingsTitle" Style="{StaticResource TitleTextBlockStyle}" Text="Settings" />

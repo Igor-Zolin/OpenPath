@@ -815,7 +815,7 @@ public sealed partial class MainWindow
         RefreshEditedProfiles(IsVless, ActiveName);
     }
 
-    private async Task EditExclusionsAsync()
+    private void EditExclusions()
     {
         var form = new StackPanel { Spacing = 12 };
         var feedback = CreateDialogFeedback();
@@ -841,7 +841,7 @@ public sealed partial class MainWindow
         var networkPanel = AddTab("Addresses");
         var appsPanel = AddTab("Applications");
         var network = new RuleListEditor(networkPanel, feedback, applications: false);
-        var processes = new RuleListEditor(appsPanel, feedback, applications: true);
+        var processes = new RuleListEditor(appsPanel, feedback, applications: true, tileStyle: (Style)Root.Resources["CardStyle"]);
 
         void SetEditors(IEnumerable<SingBoxDirectRule> rules)
         {
@@ -891,15 +891,11 @@ public sealed partial class MainWindow
         }));
         form.Children.Add(fileActions);
 
-        var updated = await ShowFormAsync(L("TunExclusions"), form, feedback, L("SaveExclusions"), ReadEditors, wide: true);
-        if (updated is not null)
-        {
-            profiles.DirectRules = updated.ToList();
-            Save();
-        }
+        OpenTunnelingEditor(L("TunExclusions"), form, feedback, L("SaveExclusions"), ExclusionSettingsButton,
+            () => SaveTunnelingSetting(profiles.DirectRules, ReadEditors().ToList(), value => profiles.DirectRules = value));
     }
 
-    private async Task EditFragmentationAsync()
+    private void EditFragmentation()
     {
         var form = new StackPanel { Spacing = 12 };
         var feedback = CreateDialogFeedback();
@@ -930,11 +926,11 @@ public sealed partial class MainWindow
 
         mode.SelectionChanged += (_, _) => UpdateFields();
         UpdateFields();
-        var updated = await ShowFormAsync(L("FragmentationTitle"), form, feedback, L("Save"), () =>
+        SingBoxTlsFragmentOptions? ReadOptions()
         {
             if (mode.SelectedIndex <= 0)
             {
-                return new FragmentationDraft(null);
+                return null;
             }
 
             var rules = SingBoxConfigDirectRules.ParseTlsFragmentDomains(domains.Text);
@@ -950,14 +946,15 @@ public sealed partial class MainWindow
                 fallback = milliseconds;
             }
 
-            return new FragmentationDraft(new SingBoxTlsFragmentOptions(rules, fragmentTcp, fallback));
-        });
-        if (updated is not null)
-        {
-            profiles.TlsFragmentation = updated.Options;
-            Save();
-            UpdateFragmentationStatus();
+            return new SingBoxTlsFragmentOptions(rules, fragmentTcp, fallback);
         }
+
+        OpenTunnelingEditor(L("FragmentationTitle"), form, feedback, L("Save"), FragmentationSettingsButton, () =>
+        {
+            var saved = SaveTunnelingSetting(profiles.TlsFragmentation, ReadOptions(), value => profiles.TlsFragmentation = value);
+            if (saved) UpdateFragmentationStatus();
+            return saved;
+        });
     }
 
     private void UpdateFragmentationStatus()
@@ -969,15 +966,13 @@ public sealed partial class MainWindow
                 options.Domains.Count);
     }
 
-    private sealed record FragmentationDraft(SingBoxTlsFragmentOptions? Options);
-
     private async Task<T?> ShowFormAsync<T>(
-        string title, StackPanel form, InfoBar feedback, string primaryButtonText, Func<T> validate, bool wide = false, FrameworkElement? header = null) where T : class
+        string title, StackPanel form, InfoBar feedback, string primaryButtonText, Func<T> validate, FrameworkElement? header = null) where T : class
     {
         var scroll = new ScrollViewer
         {
             Content = form,
-            MaxHeight = wide ? Math.Max(220, Root.ActualHeight - 190) : 390,
+            MaxHeight = 390,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
@@ -999,12 +994,6 @@ public sealed partial class MainWindow
             content.Children.Add(header);
         }
         var dialog = CreateDialog(title, content, primaryButtonText);
-        if (wide)
-        {
-            dialog.Resources["ContentDialogMaxWidth"] = 820d;
-            content.Width = Math.Clamp(Root.ActualWidth - 108, 220, 750);
-            dialog.DefaultButton = ContentDialogButton.None;
-        }
         T? value = null;
         dialog.PrimaryButtonClick += (_, args) =>
         {

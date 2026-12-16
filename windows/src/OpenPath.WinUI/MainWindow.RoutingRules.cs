@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 
     private List<SingBoxRoutingRule> RoutingRules => profiles.RoutingRules ??= [];
 
-    private async Task EditRoutingRulesAsync()
+    private void EditRoutingRules()
     {
         var form = new StackPanel { Spacing = 12 };
         var feedback = CreateDialogFeedback();
@@ -66,17 +66,21 @@ public sealed partial class MainWindow
             }
         }));
 
-        var updated = await ShowFormAsync(L("RoutingRulesTitle"), form, feedback, L("Save"), editor.Read, wide: true);
-        if (updated is not null)
+        OpenTunnelingEditor(L("RoutingRulesTitle"), form, feedback, L("Save"), RoutingRulesButton, () =>
         {
-            profiles.RoutingRules = updated.ToList();
-            if (Save() && connectionTask is not null)
+            if (!SaveTunnelingSetting(profiles.RoutingRules, editor.Read().ToList(), value => profiles.RoutingRules = value))
+            {
+                return false;
+            }
+
+            if (connectionTask is not null)
             {
                 Notify(L("RoutingApplyNextConnection"));
             }
 
             UpdateRoutingRulesStatus();
-        }
+            return true;
+        });
     }
 
     private void UpdateRoutingRulesStatus()
