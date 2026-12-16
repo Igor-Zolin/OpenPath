@@ -10,6 +10,9 @@ namespace OpenPath.WinUI;
 
 public sealed partial class MainWindow
 {
+    private const double ProfileFormMaxWidth = 640;
+    private const double ProfileFormMaxHeight = 680;
+
     private ContentDialog CreateDialog(string title, FrameworkElement content, string primaryButtonText) =>
         new()
         {
@@ -119,17 +122,93 @@ public sealed partial class MainWindow
         var sshPort = AddDialogTextBox(advanced, L("SshPort"), existing.SshPort.ToString());
         var localPort = AddDialogTextBox(advanced, L("LocalSocksPort"), existing.LocalPort.ToString());
         var executable = AddDialogFileBox(advanced, L("SshExecutable"), existing.SshPath, feedback, ".exe");
-        var tun2socks = AddDialogFileBox(advanced, L("Tun2SocksExecutable"), existing.Tun2SocksPath, feedback, ".exe");
-        var primaryInterface = AddDialogTextBox(advanced, L("PrimaryInterface"), existing.PrimaryInterface);
-        var gateway = AddDialogTextBox(advanced, L("PrimaryGateway"), existing.PrimaryGateway);
+        var detectedTun2Socks = dependencies.Check().Tun2SocksPath;
+        var tun2socks = AddDialogFileBox(advanced, L("Tun2SocksExecutable"), existing.Tun2SocksPath, feedback, ".exe", detectedTun2Socks);
+        IReadOnlyList<Ipv4Adapter> adapters = [];
+        var gatewayDraft = new GatewayDraft(existing.PrimaryGateway);
+        var interfaceMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var chooseInterface = new DropDownButton { Content = L("ChooseInterface"), Flyout = interfaceMenu };
+        AutomationProperties.SetName(chooseInterface, $"{L("ChooseInterface")} · {L("PrimaryInterface")}");
+        var primaryInterface = AddDialogTextBox(advanced, L("PrimaryInterface"), existing.PrimaryInterface, _ => chooseInterface);
+        var gateway = AddDialogTextBox(advanced, L("PrimaryGateway"), gatewayDraft.Gateway);
+        var gatewayNote = AddDialogNote(advanced, string.Empty);
         var tunName = AddDialogTextBox(advanced, L("TunName"), existing.TunName);
         var tunAddress = AddDialogTextBox(advanced, L("TunAddress"), existing.TunAddress);
         var dns = AddDialogTextBox(advanced, "DNS", existing.DnsServer);
 
+        FillInterfaceMenu();
+        gatewayDraft.InterfaceEdited(adapters, existing.PrimaryInterface);
+        ShowGateway();
+        interfaceMenu.Opening += (_, _) => FillInterfaceMenu();
+        primaryInterface.TextChanged += (_, _) =>
+        {
+            gatewayDraft.InterfaceEdited(adapters, primaryInterface.Text);
+            ShowGateway();
+        };
+        gateway.TextChanged += (_, _) =>
+        {
+            gatewayDraft.Edit(gateway.Text);
+            ShowGateway();
+        };
+
         return ProfileForm.Create(form, Validate, Apply);
+
+        void FillInterfaceMenu()
+        {
+            adapters = ReadPrimaryAdapters(tunName.Text);
+            var automatic = PrimaryNetwork.FindPrimary(adapters) is { } primary
+                ? $"{L("InterfaceAutomatic")} · {primary.Name}"
+                : L("InterfaceAutomatic");
+            var selected = DialogOptional(primaryInterface);
+            primaryInterface.PlaceholderText = automatic;
+            interfaceMenu.Items.Clear();
+            AddInterfaceChoice(automatic, null, selected is null);
+            interfaceMenu.Items.Add(new MenuFlyoutSeparator());
+            foreach (var adapter in adapters)
+            {
+                var choice = AddInterfaceChoice($"{adapter.Name} · {adapter.Gateway?.ToString() ?? L("InterfaceNoGateway")}",
+                    adapter.Name, SameName(adapter.Name, selected));
+                ToolTipService.SetToolTip(choice, adapter.Description);
+            }
+
+            if (adapters.Count == 0)
+            {
+                interfaceMenu.Items.Add(new MenuFlyoutItem { Text = L("InterfaceNoneFound"), IsEnabled = false });
+            }
+        }
+
+        ToggleMenuFlyoutItem AddInterfaceChoice(string text, string? interfaceName, bool selected)
+        {
+            var choice = new ToggleMenuFlyoutItem { Text = text, IsChecked = selected };
+            choice.Click += (_, _) =>
+            {
+                // Choosing an interface is an explicit switch, so its gateway replaces a pinned one.
+                gatewayDraft.InterfaceChosen(adapters, interfaceName);
+                primaryInterface.Text = interfaceName ?? string.Empty;
+                ShowGateway();
+            };
+            interfaceMenu.Items.Add(choice);
+            return choice;
+        }
+
+        void ShowGateway()
+        {
+            if (gateway.Text.Trim() != gatewayDraft.Gateway)
+            {
+                gateway.Text = gatewayDraft.Gateway;
+            }
+
+            var selected = DialogOptional(primaryInterface);
+            gatewayNote.Text = gatewayDraft.IsPinned ? L("GatewayPinned")
+                : gatewayDraft.Gateway.Length > 0 ? L("GatewayAuto")
+                : selected is null ? L("GatewayNoAdapter")
+                : string.Format(L("GatewayMissing"), selected);
+            AutomationProperties.SetHelpText(gateway, gatewayNote.Text);
+        }
 
         SshProfile Validate()
         {
+            gatewayDraft.Edit(gateway.Text);
             var newName = DialogRequired(name);
             ValidateProfileName(newName, item, profiles.Ssh.Select(profile => profile.Name));
             var newHost = DialogRequired(host);
@@ -151,9 +230,9 @@ public sealed partial class MainWindow
                 EncryptedPassword = encryptedPassword,
                 IdentityPath = DialogOptional(identity),
                 SshPath = DialogOptional(executable),
-                Tun2SocksPath = DialogOptional(tun2socks),
+                Tun2SocksPath = DialogPath(tun2socks, existing.Tun2SocksPath, detectedTun2Socks),
                 PrimaryInterface = DialogOptional(primaryInterface),
-                PrimaryGateway = DialogOptional(gateway),
+                PrimaryGateway = gatewayDraft.Pinned,
                 TunName = DialogOptional(tunName) ?? "wintun",
                 TunAddress = DialogOptional(tunAddress) ?? "192.168.123.1",
                 DnsServer = DialogOptional(dns) ?? "1.1.1.1"
@@ -208,7 +287,8 @@ public sealed partial class MainWindow
         var tun = AddDialogFileBox(files, L("TunConfig"), existing.TunConfigPath, feedback, ".json");
         var proxy = AddDialogFileBox(files, L("SystemProxyConfig"), existing.SystemProxyConfigPath, feedback, ".json");
         var port = AddDialogTextBox(files, L("LocalProxyPort"), existing.SystemProxyPort.ToString());
-        var executable = AddDialogFileBox(files, L("SingBoxExecutable"), existing.SingBoxPath, feedback, ".exe");
+        var detectedSingBox = dependencies.Check().SingBoxPath;
+        var executable = AddDialogFileBox(files, L("SingBoxExecutable"), existing.SingBoxPath, feedback, ".exe", detectedSingBox);
 
         return ProfileForm.Create(form, Validate, Apply);
 
@@ -219,7 +299,8 @@ public sealed partial class MainWindow
             var localPort = DialogPort(port);
             var tunPath = DialogOptional(tun);
             var proxyPath = DialogOptional(proxy);
-            var editedProfile = new VlessProfile(newName, tunPath, proxyPath, localPort, DialogOptional(executable));
+            var editedProfile = new VlessProfile(newName, tunPath, proxyPath, localPort,
+                DialogPath(executable, existing.SingBoxPath, detectedSingBox));
             if (!string.IsNullOrWhiteSpace(replacementKey.Password))
             {
                 var directory = Path.Combine(store.ConfigDirectory, "edited", Guid.NewGuid().ToString("N"));
@@ -967,15 +1048,24 @@ public sealed partial class MainWindow
     }
 
     private async Task<T?> ShowFormAsync<T>(
-        string title, StackPanel form, InfoBar feedback, string primaryButtonText, Func<T> validate, FrameworkElement? header = null) where T : class
+        string title, StackPanel form, InfoBar feedback, string primaryButtonText, Func<T> validate,
+        FrameworkElement? header = null, bool profileEditor = false) where T : class
     {
         var scroll = new ScrollViewer
         {
             Content = form,
-            MaxHeight = 390,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        if (profileEditor)
+        {
+            // Keep the buttons beside the fields clear of the scroll bar.
+            scroll.Padding = new Thickness(0, 0, 16, 0);
+        }
+        else
+        {
+            scroll.MaxHeight = 390;
+        }
         var content = new Grid
         {
             RowDefinitions =
@@ -994,6 +1084,13 @@ public sealed partial class MainWindow
             content.Children.Add(header);
         }
         var dialog = CreateDialog(title, content, primaryButtonText);
+        if (profileEditor)
+        {
+            // The stock dialog limits are narrower than the profile forms.
+            dialog.Resources["ContentDialogMaxWidth"] = ProfileFormMaxWidth + 108;
+            dialog.Resources["ContentDialogMaxHeight"] = ProfileFormMaxHeight + 208;
+        }
+
         T? value = null;
         dialog.PrimaryButtonClick += (_, args) =>
         {
@@ -1011,12 +1108,21 @@ public sealed partial class MainWindow
         void SizeProfileForm()
         {
             // Leave room for the dialog title, action buttons and window margins.
-            content.Width = Math.Clamp(Root.ActualWidth - 108, 0, 440);
-            content.Height = Math.Clamp(Root.ActualHeight - 208, 0, 380);
+            content.Width = Math.Clamp(Root.ActualWidth - 108, 0, ProfileFormMaxWidth);
+            var height = Math.Clamp(Root.ActualHeight - 208, 0, ProfileFormMaxHeight);
+            if (header is null)
+            {
+                // An editor is only as tall as its fields; the add dialog keeps one size across protocols.
+                content.MaxHeight = height;
+            }
+            else
+            {
+                content.Height = height;
+            }
         }
 
         void OnWindowSizeChanged(object sender, SizeChangedEventArgs args) => SizeProfileForm();
-        if (header is not null)
+        if (profileEditor)
         {
             SizeProfileForm();
             Root.SizeChanged += OnWindowSizeChanged;
@@ -1028,7 +1134,7 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (header is not null) Root.SizeChanged -= OnWindowSizeChanged;
+            if (profileEditor) Root.SizeChanged -= OnWindowSizeChanged;
         }
     }
 
@@ -1078,7 +1184,7 @@ public sealed partial class MainWindow
         return box;
     }
 
-    private TextBox AddDialogFileBox(Panel parent, string label, string? path, InfoBar feedback, string? extension = null)
+    private static TextBox AddDialogTextBox(Panel parent, string label, string? value, Func<TextBox, FrameworkElement> createAction)
     {
         var row = new Grid
         {
@@ -1089,21 +1195,75 @@ public sealed partial class MainWindow
                 new ColumnDefinition { Width = GridLength.Auto }
             }
         };
-        var box = AddDialogTextBox(row, label, path);
-        var browse = CreateDialogAction(L("Browse"), feedback, async () =>
-        {
-            var selected = await PickDialogFileAsync(label, extension);
-            if (selected is not null)
-            {
-                box.Text = selected;
-            }
-        });
-        AutomationProperties.SetName(browse, $"{L("Browse")} · {label}");
-        browse.VerticalAlignment = VerticalAlignment.Bottom;
-        Grid.SetColumn(browse, 1);
-        row.Children.Add(browse);
+        var box = AddDialogTextBox(row, label, value);
+        var action = createAction(box);
+        action.VerticalAlignment = VerticalAlignment.Bottom;
+        Grid.SetColumn(action, 1);
+        row.Children.Add(action);
         parent.Children.Add(row);
         return box;
+    }
+
+    private TextBlock AddDialogNote(Panel parent, string text)
+    {
+        var note = new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            Margin = new Thickness(0, -8, 0, 0),
+            Style = (Style)Root.Resources["SecondaryTextStyle"]
+        };
+        parent.Children.Add(note);
+        return note;
+    }
+
+    private TextBox AddDialogFileBox(
+        Panel parent, string label, string? path, InfoBar feedback, string? extension = null, string? detected = null)
+    {
+        var inferred = string.IsNullOrWhiteSpace(path) && detected is not null;
+        var box = AddDialogTextBox(parent, label, inferred ? detected : path, field =>
+        {
+            var browse = CreateDialogAction(L("Browse"), feedback, async () =>
+            {
+                var selected = await PickDialogFileAsync(label, extension);
+                if (selected is not null)
+                {
+                    field.Text = selected;
+                }
+            });
+            AutomationProperties.SetName(browse, $"{L("Browse")} · {label}");
+            return browse;
+        });
+        if (inferred)
+        {
+            var note = AddDialogNote(parent, L("DetectedPathNote"));
+            AutomationProperties.SetHelpText(box, note.Text);
+            box.TextChanged += (_, _) =>
+            {
+                var unchanged = SameName(box.Text.Trim(), detected);
+                note.Visibility = VisibilityFor(unchanged);
+                AutomationProperties.SetHelpText(box, unchanged ? note.Text : string.Empty);
+            };
+        }
+
+        return box;
+    }
+
+    // A detected path is displayed without being saved, so the profile keeps following dependency updates.
+    private static string? DialogPath(TextBox box, string? saved, string? detected) =>
+        DialogOptional(box) is { } path && (!string.IsNullOrWhiteSpace(saved) || !SameName(path, detected)) ? path : null;
+
+    private static IReadOnlyList<Ipv4Adapter> ReadPrimaryAdapters(string tunName)
+    {
+        try
+        {
+            // The profile's own TUN adapter can never carry the route to the SSH server.
+            return PrimaryNetwork.GetAdapters().Where(adapter => !SameName(adapter.Name, tunName.Trim())).ToArray();
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException)
+        {
+            return [];
+        }
     }
 
     private async Task<string?> PickDialogFileAsync(string label, string? extension)

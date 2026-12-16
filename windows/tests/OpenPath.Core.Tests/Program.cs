@@ -25,6 +25,7 @@ await LatencyTesterTests.RunAsync();
 await BalancingTests.RunAsync();
 RoutingRulesTests.Run();
 StartupRegistrationTests.Run();
+PrimaryNetworkTests.Run();
 if (args.Contains("--catalog-only"))
 {
     return;

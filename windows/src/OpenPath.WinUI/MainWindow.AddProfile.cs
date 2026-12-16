@@ -26,7 +26,7 @@ public sealed partial class MainWindow
     {
         var feedback = CreateDialogFeedback();
         var form = build(item, feedback);
-        var apply = await ShowFormAsync(L("Edit"), form.Panel, feedback, L("Save"), form.Prepare);
+        var apply = await ShowFormAsync(L("Edit"), form.Panel, feedback, L("Save"), form.Prepare, profileEditor: true);
         if (apply is not null) await apply();
     }
 
@@ -73,9 +73,29 @@ public sealed partial class MainWindow
         var protocols = new SelectorBar { Items = { ssh, vless, awg }, SelectedItem = ssh };
         AutomationProperties.SetName(protocols, L("ProfileProtocol"));
 
-        var method = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var method = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(method, L("EntryMethod"));
-        var header = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 12), Children = { protocols, method } };
+        var header = new Grid
+        {
+            ColumnSpacing = 12,
+            Margin = new Thickness(0, 0, 0, 12),
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() },
+            RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto } },
+            Children = { protocols, method }
+        };
+
+        // Side by side when the dialog is wide enough, which leaves more height for the fields.
+        void ArrangeHeader(bool wide)
+        {
+            header.RowSpacing = wide ? 0 : 8;
+            Grid.SetColumnSpan(protocols, wide ? 1 : 2);
+            Grid.SetRow(method, wide ? 0 : 1);
+            Grid.SetColumn(method, wide ? 1 : 0);
+            Grid.SetColumnSpan(method, wide ? 1 : 2);
+        }
+
+        ArrangeHeader(false);
+        header.SizeChanged += (_, args) => ArrangeHeader(args.NewSize.Width >= 540);
         var body = new StackPanel();
         var drafts = new Dictionary<(SelectorBarItem, int), ProfileForm>();
         var methods = new Dictionary<SelectorBarItem, int>();
@@ -119,7 +139,7 @@ public sealed partial class MainWindow
 
         ShowMethods();
         protocols.SelectionChanged += (_, _) => ShowMethods();
-        var apply = await ShowFormAsync(L("AddProfile"), body, feedback, L("AddProfile"), () => current!.Prepare(), header: header);
+        var apply = await ShowFormAsync(L("AddProfile"), body, feedback, L("AddProfile"), () => current!.Prepare(), header: header, profileEditor: true);
         if (apply is not null) await apply();
     }
 

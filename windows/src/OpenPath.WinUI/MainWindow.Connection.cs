@@ -573,16 +573,30 @@ public sealed partial class MainWindow
                     throw new InvalidOperationException(L("ElevationRequired"));
                 }
 
+                var tun2Socks = ExistingFile(profile.Tun2SocksPath) ?? dependencies.Check().Tun2SocksPath
+                    ?? throw new InvalidOperationException(L("Tun2SocksUnavailable"));
+                var primary = PrimaryNetwork.Resolve(profile.PrimaryInterface,
+                    profile.PrimaryGateway is { Length: > 0 } gateway ? IPAddress.Parse(gateway) : null);
+                if (primary.Status != PrimaryRouteStatus.Resolved)
+                {
+                    throw new InvalidOperationException(primary.Status switch
+                    {
+                        PrimaryRouteStatus.InterfaceUnavailable => string.Format(L("PrimaryInterfaceUnavailable"), primary.InterfaceName),
+                        PrimaryRouteStatus.GatewayUnavailable => string.Format(L("PrimaryGatewayUnavailable"), primary.InterfaceName),
+                        _ => L("PrimaryAdapterMissing")
+                    });
+                }
+
+                logs.Enqueue(string.Format(L("PrimaryRouteSelected"), primary.InterfaceName, primary.Gateway));
                 var route = new RouteConfig(config,
-                    ExistingFile(profile.Tun2SocksPath) ?? dependencies.Check().Tun2SocksPath
-                        ?? throw new InvalidOperationException(L("Tun2SocksUnavailable")),
-                    string.IsNullOrWhiteSpace(profile.PrimaryInterface) ? FindPrimaryInterface() ?? string.Empty : profile.PrimaryInterface,
+                    tun2Socks,
+                    primary.InterfaceName!,
                     profile.TunName,
                     IPAddress.Parse(profile.TunAddress),
                     IPAddress.Parse("255.255.255.0"),
                     IPAddress.Parse(profile.DnsServer),
                     true,
-                    profile.PrimaryGateway is { Length: > 0 } gateway ? IPAddress.Parse(gateway) : null,
+                    primary.Gateway,
                     await ResolveIpv4Async(profile.Host, cancellation));
                 return token => session.RunRouteAsync(route, token);
             }
@@ -851,16 +865,5 @@ public sealed partial class MainWindow
     {
         var addresses = await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, cancellation);
         return addresses.FirstOrDefault() ?? throw new InvalidOperationException(string.Format(L("UnresolvedIpv4"), host));
-    }
-
-    private static string? FindPrimaryInterface()
-    {
-        return NetworkInterface.GetAllNetworkInterfaces()
-            .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
-                adapter.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) &&
-                adapter.GetIPProperties().GatewayAddresses.Any(gateway =>
-                    gateway.Address.AddressFamily == AddressFamily.InterNetwork && !gateway.Address.Equals(IPAddress.Any)))
-            .OrderBy(adapter => adapter.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 0 : 1)
-            .FirstOrDefault()?.Name;
     }
 }
