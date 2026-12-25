@@ -30,7 +30,8 @@ public static partial class SingBoxConfigDirectRules
         IReadOnlyList<SingBoxRoutingRule> rules,
         IReadOnlyDictionary<string, IReadOnlyList<string>>? targets,
         Dictionary<string, string> ruleSetTags,
-        JsonObject? firstDirectRule)
+        JsonObject? firstDirectRule,
+        IReadOnlyList<SingBoxDirectRule>? selection)
     {
         string? directTag = null;
         string? proxyTag = null;
@@ -38,6 +39,20 @@ public static partial class SingBoxConfigDirectRules
         var routeEntries = new List<JsonObject>();
         var dnsEntries = new List<(JsonObject Matcher, bool Local)>();
         var needsSniff = false;
+
+        // Append selection after explicit rules, outside the user rule count limit.
+        if (selection is not null)
+        {
+            var selected = Normalize(selection);
+            if (selected.Any(item => item.Type == "strict_route"))
+                throw new ArgumentException("strict-route is not a traffic condition.");
+
+            if (selected.Count > 0)
+            {
+                rules = [.. rules, new SingBoxRoutingRule("selection", "Tunnel selection", true,
+                    SingBoxRoutingMatch.Any, selected, SingBoxRoutingAction.Proxy)];
+            }
+        }
 
         foreach (var rule in rules)
         {
@@ -76,11 +91,32 @@ public static partial class SingBoxConfigDirectRules
             needsSniff |= conditions.Any(condition => IsDomainRule(condition) || condition.Type == "domain_rule_set");
             if (rule.Action != SingBoxRoutingAction.Block)
             {
+                if (selection is not null && (rule.Match == SingBoxRoutingMatch.Any ||
+                    conditions.All(condition => condition.Type == "process_name")))
+                {
+                    var processes = new JsonObject();
+                    if (AddMatchFields(processes, conditions, ProcessFieldTypes))
+                        dnsEntries.Add((processes, rule.Action == SingBoxRoutingAction.Direct));
+                }
+
                 foreach (var matcher in CreateAdvancedDnsMatchers(conditions))
                 {
                     dnsEntries.Add((matcher, rule.Action == SingBoxRoutingAction.Direct));
                 }
             }
+        }
+
+        if (selection is not null)
+        {
+            // Resolve the original proxy tag before changing the fallback. Cover custom profile rules too.
+            directTag ??= FindOrAddDirectOutbound(config);
+            route["final"] = directTag;
+            routeEntries.Add(new JsonObject
+            {
+                ["network"] = new JsonArray("tcp", "udp", "icmp"),
+                ["action"] = "route",
+                ["outbound"] = directTag
+            });
         }
 
         if (needsSniff && !routeRules.OfType<JsonObject>().Any(existing => HasAction(existing, "sniff")))
@@ -99,7 +135,7 @@ public static partial class SingBoxConfigDirectRules
             routeRules.Insert(insertionIndex++, routeEntry);
         }
 
-        AddAdvancedDnsRules(config, routeRules, dnsEntries);
+        AddAdvancedDnsRules(config, routeRules, dnsEntries, selection is not null);
     }
 
     private static JsonObject CreateAdvancedMatcher(SingBoxRoutingRule rule, IReadOnlyList<SingBoxDirectRule> conditions)
@@ -204,9 +240,9 @@ public static partial class SingBoxConfigDirectRules
         }
     }
 
-    private static void AddAdvancedDnsRules(JsonObject config, JsonArray routeRules, List<(JsonObject Matcher, bool Local)> entries)
+    private static void AddAdvancedDnsRules(JsonObject config, JsonArray routeRules, List<(JsonObject Matcher, bool Local)> entries, bool directByDefault)
     {
-        if (entries.Count == 0 || !routeRules.OfType<JsonObject>().Any(rule => HasAction(rule, "hijack-dns")))
+        if ((!directByDefault && entries.Count == 0) || !routeRules.OfType<JsonObject>().Any(rule => HasAction(rule, "hijack-dns")))
         {
             return;
         }
@@ -217,17 +253,22 @@ public static partial class SingBoxConfigDirectRules
         var hasLaterDnsRules = existingDns?["rules"] is JsonArray { Count: > 0 };
         var lastLocal = entries.FindLastIndex(entry => entry.Local);
         var selected = entries
-            .Where((entry, index) => entry.Local || (remoteServer is not null && (hasLaterDnsRules || index < lastLocal)))
+            .Where((entry, index) => entry.Local || (remoteServer is not null && (directByDefault || hasLaterDnsRules || index < lastLocal)))
             .ToArray();
-        if (selected.Length == 0)
+        if (!directByDefault && selected.Length == 0)
         {
             return;
         }
 
         var dns = GetOrCreateObject(config, "dns");
-        if (selected.Any(entry => entry.Local))
+        if (directByDefault || selected.Any(entry => entry.Local))
         {
             EnsureLocalDnsServer(GetOrCreateArray(dns, "servers"));
+        }
+
+        if (directByDefault)
+        {
+            dns["final"] = "local";
         }
 
         var dnsRules = GetOrCreateArray(dns, "rules");

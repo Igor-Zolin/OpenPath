@@ -52,6 +52,18 @@ public sealed partial class MainWindow
             ["ClearSearch"] = ("Clear search", "Очистить поиск"),
             ["BackToTunneling"] = ("Back to tunneling", "Назад к туннелированию"),
             ["RoutingRulesTitle"] = ("Routing rules", "Правила маршрутизации"),
+            ["TunnelAll"] = ("Tunnel everything except exclusions", "Через VPN всё, кроме исключений"),
+            ["TunnelSelected"] = ("Tunnel only selected traffic", "Через VPN только выбранное"),
+            ["TunnelAllHelp"] = ("Routing rules take priority. Excluded traffic goes directly.", "Исключения идут напрямую. Правила маршрутизации имеют приоритет."),
+            ["TunnelEmptyHelp"] = ("Nothing selected. Traffic goes directly unless a routing rule overrides it.", "Список пуст. Весь трафик идёт напрямую, если в правилах маршрутизации не указано иное."),
+            ["TunnelSelectedHelp"] = ("Selected entries: {0}. Other traffic goes directly. Routing rules take priority.", "Выбрано записей: {0}. Остальной трафик идёт напрямую. Правила маршрутизации имеют приоритет."),
+            ["ChooseTunnelTraffic"] = ("Choose apps and addresses", "Выбрать приложения и адреса"),
+            ["TunnelSelectionTitle"] = ("Through VPN only", "Через VPN только выбранное"),
+            ["TunnelSelectionHelp"] = ("Matching any entry sends traffic through the tunnel. This list is separate from exclusions.", "Достаточно совпадения с любым пунктом списка, чтобы отправить трафик через VPN. Исключения хранятся отдельно."),
+            ["TunnelExport"] = ("Export list", "Экспортировать список"),
+            ["TunnelInvalidOption"] = ("A TUN option cannot be used as a selection.", "Параметр strict-route нельзя добавить в список приложений и адресов."),
+            ["SelectedRulesNone"] = ("No rules. VLESS TUN uses the selected list.", "Правил нет. В VLESS TUN действует список выбранных приложений и адресов."),
+            ["SelectedRulesHelp"] = ("The first matching enabled rule wins. In VLESS TUN, unmatched traffic uses the selection list and otherwise goes directly.", "Правила проверяются сверху вниз. Действует первое совпавшее включённое правило. Если совпадений нет, в VLESS TUN через VPN идёт только выбранное."),
             ["ManageRoutingRules"] = ("Manage rules", "Управление правилами"),
             ["RoutingRulesNone"] = ("No rules. Traffic follows the exclusions and the default route of the profile.",
                 "Правил нет. Трафик идёт по исключениям и маршруту профиля по умолчанию."),
@@ -98,6 +110,8 @@ public sealed partial class MainWindow
                 "Условия делятся на четыре группы: назначение (домены, диапазоны IP, встроенные списки), приложение, порт и протокол. Значения внутри одной группы — альтернативы. Эта настройка определяет, должны ли совпасть все использованные группы или достаточно одного значения."),
             ["RoutingConditions"] = ("Conditions", "Условия"),
             ["RoutingConditionType"] = ("Condition type", "Тип условия"),
+            ["ChooseProcess"] = ("Select a suggestion or enter the full .exe name.", "Выберите приложение из подсказок или введите полное имя файла с расширением .exe."),
+            ["RoutingPickerError"] = ("Could not select an application (0x{0:X8}). Try application search.", "Не удалось выбрать файл (код 0x{0:X8}). Воспользуйтесь поиском приложений."),
             ["RoutingConditionValue"] = ("Value", "Значение"),
             ["RoutingAddCondition"] = ("Add condition", "Добавить условие"),
             ["RoutingKind_domain_suffix"] = ("Domain and subdomains", "Домен и поддомены"),
@@ -264,7 +278,10 @@ public sealed partial class MainWindow
         TrayCloseItem.Content = L("MinimizeToTray");
         ExitCloseItem.Content = L("ExitApplication");
         RoutingLabel.Text = L("RoutingSection");
-        ExclusionSettingsButton.Content = L("ManageExclusions");
+        TunnelSelectedSwitch.OffContent = L("TunnelAll");
+        TunnelSelectedSwitch.OnContent = L("TunnelSelected");
+        AutomationProperties.SetName(TunnelSelectedSwitch, L("TunnelSelected"));
+        UpdateTunnelSelection();
         RoutingRulesLabel.Text = L("RoutingRulesTitle");
         RoutingRulesButton.Content = L("ManageRoutingRules");
         UpdateRoutingRulesStatus();

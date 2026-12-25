@@ -175,6 +175,8 @@ public sealed partial class MainWindow : Window
 
         RequireAdminSwitch.IsOn = Program.RequireAdministrator;
         AutoServerSwitch.IsOn = profiles.AutoSelectServer;
+        TunnelSelectedSwitch.IsOn = profiles.TunnelSelectedOnly;
+        TunnelSelectedSwitch.Toggled += (_, _) => ChangeTunnelSelectionMode();
         FallbackSwitch.IsOn = profiles.FallbackEnabled;
         StartAtSignInSwitch.IsOn = profiles.StartOnSignIn;
         StartInTrayCheck.IsChecked = profiles.StartInTray;
@@ -568,6 +570,7 @@ public sealed partial class MainWindow : Window
         ModeCombo.IsEnabled = editable && selectedAmneziaKey is null && ActiveName is not null;
         ProfileList.IsItemClickEnabled = available;
         AddProfileButton.IsEnabled = available;
+        TunnelSelectedSwitch.IsEnabled = available;
         ExclusionSettingsButton.IsEnabled = available;
         RoutingRulesButton.IsEnabled = available;
         FragmentationSettingsButton.IsEnabled = available;

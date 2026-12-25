@@ -295,7 +295,11 @@
                         <StackPanel Spacing="8">
                             <TextBlock x:Name="RoutingLabel" Style="{StaticResource SubtitleTextBlockStyle}" Text="VLESS TUN routing" />
                             <Border Padding="14,10" Style="{StaticResource CardStyle}">
-                                <Button x:Name="ExclusionSettingsButton" Content="Manage exclusions" />
+                                <StackPanel Spacing="10">
+                                    <ToggleSwitch x:Name="TunnelSelectedSwitch" />
+                                    <TextBlock x:Name="TunnelModeHelp" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                                    <Button x:Name="ExclusionSettingsButton" Content="Manage exclusions" />
+                                </StackPanel>
                             </Border>
                         </StackPanel>
                         <StackPanel Spacing="8">

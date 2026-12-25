@@ -9,6 +9,30 @@ public sealed partial class MainWindow
     private Func<bool>? applyTunnelingEditor;
     private Control? tunnelingEditorEntry;
 
+    private void ChangeTunnelSelectionMode()
+    {
+        if (TunnelSelectedSwitch.IsOn == profiles.TunnelSelectedOnly) return;
+        if (!SaveTunnelingSetting(profiles.TunnelSelectedOnly, TunnelSelectedSwitch.IsOn,
+                value => profiles.TunnelSelectedOnly = value))
+        {
+            TunnelSelectedSwitch.IsOn = profiles.TunnelSelectedOnly;
+            return;
+        }
+
+        UpdateTunnelSelection();
+        UpdateRoutingRulesStatus();
+        if (connectionTask is not null) Notify(L("RoutingApplyNextConnection"));
+    }
+
+    private void UpdateTunnelSelection()
+    {
+        var selected = profiles.TunnelSelectedOnly;
+        ExclusionSettingsButton.Content = L(selected ? "ChooseTunnelTraffic" : "ManageExclusions");
+        TunnelModeHelp.Text = !selected ? L("TunnelAllHelp")
+            : profiles.TunnelSelection.Count == 0 ? L("TunnelEmptyHelp")
+            : string.Format(L("TunnelSelectedHelp"), profiles.TunnelSelection.Count);
+    }
+
     private void OpenTunnelingSettings(Action open)
     {
         if (closing || activeDialog is not null)

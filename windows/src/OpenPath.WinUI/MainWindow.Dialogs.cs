@@ -898,8 +898,14 @@ public sealed partial class MainWindow
 
     private void EditExclusions()
     {
+        var selectedOnly = profiles.TunnelSelectedOnly;
+        var current = selectedOnly ? profiles.TunnelSelection : profiles.DirectRules;
+        var importLabel = L(selectedOnly ? "Import" : "ImportExclusions");
+        var exportLabel = L(selectedOnly ? "TunnelExport" : "ExportExclusions");
         var form = new StackPanel { Spacing = 12 };
         var feedback = CreateDialogFeedback();
+        if (selectedOnly)
+            form.Children.Add(new TextBlock { Text = L("TunnelSelectionHelp"), TextWrapping = TextWrapping.Wrap });
         var tabs = new Pivot();
         form.Children.Add(tabs);
         StackPanel AddTab(string label)
@@ -937,7 +943,8 @@ public sealed partial class MainWindow
             network.Read().Concat(processes.Read())
                 .Concat(switches.Where(pair => pair.Value.IsOn).Select(pair => new SingBoxDirectRule("preset", pair.Key))));
 
-        SetEditors(profiles.DirectRules);
+        SetEditors(current);
+        if (selectedOnly) tabs.SelectedIndex = 2;
         appsPanel.Children.Add(CreateDialogAction(L("BrowseExe"), feedback, async () =>
         {
             var picker = new FileOpenPicker(AppWindow.Id);
@@ -947,21 +954,21 @@ public sealed partial class MainWindow
         }));
 
         var fileActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        fileActions.Children.Add(CreateDialogAction(L("ImportExclusions"), feedback, async () =>
+        fileActions.Children.Add(CreateDialogAction(importLabel, feedback, async () =>
         {
-            var path = await PickDialogFileAsync(L("ImportExclusions"), ".json");
+            var path = await PickDialogFileAsync(importLabel, ".json");
             if (path is not null)
             {
                 SetEditors(SingBoxConfigDirectRules.Import(path));
             }
         }));
-        fileActions.Children.Add(CreateDialogAction(L("ExportExclusions"), feedback, async () =>
+        fileActions.Children.Add(CreateDialogAction(exportLabel, feedback, async () =>
         {
             var rules = ReadEditors();
             var picker = new FileSavePicker(AppWindow.Id)
             {
-                Title = L("ExportExclusions"),
-                SuggestedFileName = "ssh-env-exclusions"
+                Title = exportLabel,
+                SuggestedFileName = selectedOnly ? "openpath-tunnel-selection" : "ssh-env-exclusions"
             };
             picker.FileTypeChoices.Add("JSON", new[] { ".json" });
             var selected = await picker.PickSaveFileAsync();
@@ -972,8 +979,22 @@ public sealed partial class MainWindow
         }));
         form.Children.Add(fileActions);
 
-        OpenTunnelingEditor(L("TunExclusions"), form, feedback, L("SaveExclusions"), ExclusionSettingsButton,
-            () => SaveTunnelingSetting(profiles.DirectRules, ReadEditors().ToList(), value => profiles.DirectRules = value));
+        OpenTunnelingEditor(L(selectedOnly ? "TunnelSelectionTitle" : "TunExclusions"), form, feedback,
+            L(selectedOnly ? "Save" : "SaveExclusions"), ExclusionSettingsButton, () =>
+        {
+            var updated = ReadEditors().ToList();
+            if (selectedOnly && updated.Any(rule => rule.Type == "strict_route"))
+                throw new ArgumentException(L("TunnelInvalidOption"));
+            if (!SaveTunnelingSetting(current, updated, value =>
+                {
+                    if (selectedOnly) profiles.TunnelSelection = value;
+                    else profiles.DirectRules = value;
+                })) return false;
+
+            UpdateTunnelSelection();
+            if (connectionTask is not null) Notify(L("RoutingApplyNextConnection"));
+            return true;
+        });
     }
 
     private void EditFragmentation()

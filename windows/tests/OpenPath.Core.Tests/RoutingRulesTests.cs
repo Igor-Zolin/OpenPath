@@ -16,6 +16,7 @@ internal static class RoutingRulesTests
         {
             CheckModel(directory);
             CheckLegacyCompatibility(directory);
+            CheckTunnelSelection(directory);
             CheckOrderingAndOverrides(directory);
             CheckRouteExclusionSafety(directory);
             CheckTargets(directory);
@@ -62,12 +63,51 @@ internal static class RoutingRulesTests
             await checkConfig(tun.ConfigPath);
         }
 
+        using (var selected = SingBoxConfigDirectRules.CreateRuntimeConfig(main.TunConfigPath, [], fragmentation,
+                   routing with { TunnelSelection = SingBoxConfigDirectRules.Parse("*.selected.example process:chosen.exe preset:ru") }))
+        {
+            await checkConfig(selected.ConfigPath);
+        }
+
         using (var proxy = SingBoxConfigDirectRules.CreateRuntimeConfig(main.SystemProxyConfigPath, [], null, routing))
         {
             await checkConfig(proxy.ConfigPath);
         }
 
         Console.WriteLine("PASS: TUN and system proxy configs with every routing condition, action and target pass sing-box check");
+    }
+
+    private static void CheckTunnelSelection(string directory)
+    {
+        var source = SingBoxProfileImporter.ImportVlessUriPair(MainKey, directory, 2080).TunConfigPath;
+        var legacy = SingBoxConfigDirectRules.Parse("*.excluded.example process:old.exe");
+        var empty = new SingBoxAdvancedRouting([]) { TunnelSelection = [] };
+        var config = JsonNode.Parse(EmitText(source, legacy, empty))!;
+        Require(Text(config["route"]?["final"]) == "direct" && Text(config["dns"]?["final"]) == "local" &&
+                !Mentions(config, "excluded.example") && !Mentions(config, "old.exe"),
+            "An empty selection should go directly and leave exclusions inactive.");
+
+        var routing = new SingBoxAdvancedRouting([Rule("Block", SingBoxRoutingAction.Block, "host:blocked.example")])
+        {
+            TunnelSelection = SingBoxConfigDirectRules.Parse("*.selected.example process:chosen.exe cidr:203.0.113.0/24")
+        };
+        config = JsonNode.Parse(EmitText(source, legacy, routing))!;
+        var rules = config["route"]!["rules"]!.AsArray();
+        var blocked = Find(rules, r => Text(r["action"]) == "reject");
+        var chosen = Find(rules, r => Mentions(r, "chosen.exe"));
+        var fallback = Find(rules, r => Text(r["outbound"]) == "direct");
+        Require(blocked >= 0 && chosen > blocked && fallback > chosen &&
+                Text(rules[chosen]?["outbound"]) == "proxy" && Mentions(rules[chosen]!, "selected.example") &&
+                Mentions(rules[chosen]!, "203.0.113.0/24") && Mentions(rules[chosen]!, "or"),
+            "Explicit rules should precede the selection, with any selected app or address using the original tunnel.");
+        var dnsRules = config["dns"]!["rules"]!.AsArray();
+        Require(Find(dnsRules, r => Mentions(r, "chosen.exe") && Text(r["server"]) == "cloudflare") >= 0 &&
+                Find(dnsRules, r => Mentions(r, "selected.example") && Text(r["server"]) == "cloudflare") >= 0 &&
+                Text(config["dns"]?["final"]) == "local", "Selected apps and domains should keep the profile resolver.");
+        var normal = JsonNode.Parse(EmitText(source, legacy, null))!;
+        Require(Text(normal["route"]?["final"]) == "proxy" && Mentions(normal, "old.exe") && !Mentions(normal, "chosen.exe"),
+            "Switching back must preserve the original exclusions and profile.");
+        Console.WriteLine("PASS: selective TUN routing, empty selection, DNS, priority and restoring exclusions");
     }
 
     private static void CheckModel(string directory)

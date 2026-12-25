@@ -171,11 +171,12 @@ public static partial class SingBoxConfigDirectRules
         SingBoxAdvancedRouting? advancedRouting = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceConfigPath);
-        var rules = Normalize(directRules);
+        var selection = advancedRouting?.TunnelSelection;
+        var rules = selection is null ? Normalize(directRules) : Array.Empty<SingBoxDirectRule>();
         IReadOnlyList<SingBoxRoutingRule> advancedRules = advancedRouting is { IsActive: true }
             ? SingBoxRoutingRules.Normalize(advancedRouting.Rules.Where(rule => rule is { Enabled: true }))
             : [];
-        if (rules.Count == 0 && tlsFragmentation is null && advancedRules.Count == 0)
+        if (selection is null && rules.Count == 0 && tlsFragmentation is null && advancedRules.Count == 0)
         {
             throw new ArgumentException("At least one direct exclusion rule is required.", nameof(directRules));
         }
@@ -203,7 +204,7 @@ public static partial class SingBoxConfigDirectRules
 
         var route = GetOrCreateObject(config, "route");
         var routeRules = GetOrCreateArray(route, "rules");
-        var ruleSetTags = advancedRules.Count > 0 ? new Dictionary<string, string>(StringComparer.Ordinal) : null;
+        var ruleSetTags = selection is not null || advancedRules.Count > 0 ? new Dictionary<string, string>(StringComparer.Ordinal) : null;
         JsonObject? firstDirectRule = null;
         if (rules.Count > 0)
         {
@@ -224,9 +225,9 @@ public static partial class SingBoxConfigDirectRules
             }
         }
 
-        if (advancedRules.Count > 0)
+        if (selection is not null || advancedRules.Count > 0)
         {
-            AddAdvancedRouting(config, route, routeRules, advancedRules, advancedRouting?.Targets, ruleSetTags!, firstDirectRule);
+            AddAdvancedRouting(config, route, routeRules, advancedRules, advancedRouting?.Targets, ruleSetTags!, firstDirectRule, selection);
         }
 
         if (tlsFragmentation is not null)

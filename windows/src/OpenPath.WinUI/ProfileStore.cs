@@ -32,6 +32,8 @@ internal sealed class DesktopProfiles
     public List<SshProfile> Ssh { get; set; } = [];
     public List<VlessProfile> Vless { get; set; } = [];
     public List<SingBoxDirectRule> DirectRules { get; set; } = [];
+    public bool TunnelSelectedOnly { get; set; }
+    public List<SingBoxDirectRule> TunnelSelection { get; set; } = [];
     public List<SingBoxRoutingRule> RoutingRules { get; set; } = [];
     public SingBoxTlsFragmentOptions? TlsFragmentation { get; set; }
     public bool AutoSelectServer { get; set; }

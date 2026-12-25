@@ -32,7 +32,9 @@ public sealed record SingBoxAdvancedRouting(
     IReadOnlyList<SingBoxRoutingRule> Rules,
     IReadOnlyDictionary<string, IReadOnlyList<string>>? Targets = null)
 {
-    public bool IsActive => Rules is not null && Rules.Any(rule => rule is { Enabled: true });
+    // null keeps profile routing. An empty selection explicitly sends unmatched traffic directly.
+    public IReadOnlyList<SingBoxDirectRule>? TunnelSelection { get; init; }
+    public bool IsActive => TunnelSelection is not null || Rules is not null && Rules.Any(rule => rule is { Enabled: true });
 }
 
 /// <summary>

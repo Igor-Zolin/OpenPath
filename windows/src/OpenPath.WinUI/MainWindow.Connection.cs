@@ -156,8 +156,8 @@ public sealed partial class MainWindow
                     ConnectionMode.SystemProxy => new WebProxy($"http://127.0.0.1:{vless!.SystemProxyPort}"),
                     _ => null
                 };
-                run = await PrepareConnectionAsync(mode, ssh, vless, profiles.DirectRules.ToArray(),
-                    profiles.TlsFragmentation, vless is null ? null : BuildAdvancedRouting(), cancellation);
+                run = await PrepareConnectionAsync(mode, ssh, vless, profiles.TunnelSelectedOnly ? [] : profiles.DirectRules.ToArray(),
+                    profiles.TlsFragmentation, vless is null ? null : BuildAdvancedRouting(mode == ConnectionMode.SingBoxTun), cancellation);
             }
 
             cancellation.ThrowIfCancellationRequested();
@@ -474,7 +474,7 @@ public sealed partial class MainWindow
             .ToArray();
         var proxyPort = useTun ? 0 : SingBoxBalancer.ReadInboundListenPort(File.ReadAllText(front)) ?? anchor.SystemProxyPort;
         var config = new BalancedSingBoxConfig(executable, front, servers, proxyPort,
-            useTun ? profiles.DirectRules.ToArray() : null, profiles.TlsFragmentation, BuildAdvancedRouting());
+            useTun && !profiles.TunnelSelectedOnly ? profiles.DirectRules.ToArray() : null, profiles.TlsFragmentation, BuildAdvancedRouting(useTun));
         return (
             token => session.RunSingBoxBalancedAsync(config, token),
             useTun ? ConnectionMode.SingBoxTun : ConnectionMode.SystemProxy,

@@ -907,8 +907,11 @@ public sealed class TunnelSession : IDisposable
     {
         if (advancedRouting is not null)
         {
-            var names = advancedRouting.Rules.Where(rule => rule is { Enabled: true }).Select(rule => rule.Name);
-            WriteLog($"Routing rules enabled, first match wins: {string.Join(", ", names)}.");
+            if (advancedRouting.TunnelSelection is { } selected)
+                WriteLog($"Selective TUN routing: {selected.Count} entries, direct by default.");
+            var names = advancedRouting.Rules.Where(rule => rule is { Enabled: true }).Select(rule => rule.Name).ToArray();
+            if (names.Length > 0)
+                WriteLog($"Routing rules enabled, first match wins: {string.Join(", ", names)}.");
         }
     }
 
